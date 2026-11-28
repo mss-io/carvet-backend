@@ -7,6 +7,7 @@ Any failure raises ``ModelIntegrityError`` and startup fails closed.
 
 import hashlib
 import importlib.metadata
+import io
 import re
 import sys
 from collections.abc import Mapping
@@ -210,12 +211,23 @@ def load_bundle(models_dir: Path, version: str) -> ModelBundle:
     card = load_card(models_dir, version)  # 1
     check_versions(card)  # 2
     version_dir = models_dir / version
-    # 3: every hash is checked before any unpickling happens.
-    _check_hash(version_dir / card.model_file, card.sha256)
+    # 3: every hash is checked before any unpickling happens. The model is read once
+    # into memory and those exact bytes are hashed and unpickled, so a file swapped
+    # after the check can never be loaded.
+    model_path = version_dir / card.model_file
+    try:
+        model_bytes = model_path.read_bytes()
+    except OSError as e:
+        raise ModelIntegrityError(f"cannot read {card.model_file} for sha256 check: {e}") from e
+    model_sha256 = hashlib.sha256(model_bytes).hexdigest()
+    if model_sha256 != card.sha256:
+        raise ModelIntegrityError(
+            f"sha256 mismatch for {card.model_file}: {model_sha256} != card {card.sha256}"
+        )
     _check_hash(version_dir / card.vehicles_file, card.vehicles_sha256)
     _check_hash(version_dir / card.golden_file, card.golden_sha256)
     try:
-        pipeline = joblib.load(version_dir / card.model_file)
+        pipeline = joblib.load(io.BytesIO(model_bytes))
         pipeline.named_steps["model"].set_params(n_jobs=1)  # 4
         allowed = _allowed_values(pipeline)  # 5
     except ModelIntegrityError:

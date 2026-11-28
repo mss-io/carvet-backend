@@ -1,4 +1,5 @@
 import json
+import os
 
 import pandas as pd
 import pytest
@@ -128,3 +129,20 @@ def test_app_refuses_to_start_on_tampered_model(settings):
     with pytest.raises(ModelIntegrityError):
         with TestClient(create_app(settings)):
             pass
+
+
+def test_unpickles_exactly_the_hashed_bytes(fake_models_dir, monkeypatch):
+    import joblib
+
+    p = fake_models_dir / "v1" / "carvet_fuel_v1.joblib"
+    real_load = joblib.load
+
+    def swap_then_load(source, *a, **k):
+        # Simulate the file being replaced after the hash check.
+        p.write_bytes(b"not the verified pickle")
+        assert not isinstance(source, (str, os.PathLike)), "joblib.load got a path, not the hashed bytes"
+        return real_load(source, *a, **k)
+
+    monkeypatch.setattr("joblib.load", swap_then_load)
+    b = load_bundle(fake_models_dir, "v1")
+    assert b.card.version == "v1"
