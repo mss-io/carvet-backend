@@ -33,7 +33,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects import mysql
-from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError, TimeoutError as PoolTimeoutError
 
 from app.recording import NullRecorder, PredictionRecord, Recorder
 
@@ -142,7 +142,7 @@ class DbRecorder:
 
     @staticmethod
     def _is_connectivity_error(exc: Exception) -> bool:
-        if isinstance(exc, (OperationalError, InterfaceError)):
+        if isinstance(exc, (OperationalError, InterfaceError, PoolTimeoutError)):
             return True
         return isinstance(exc, DBAPIError) and bool(exc.connection_invalidated)
 
@@ -276,7 +276,13 @@ def make_recorder(db_url: str) -> Recorder:
     if not db_url:
         return NullRecorder()
     try:
-        engine = create_engine(db_url, pool_pre_ping=True, connect_args={"connect_timeout": 3})
+        engine = create_engine(
+            db_url,
+            pool_pre_ping=True,
+            pool_timeout=5,
+            pool_recycle=1800,
+            connect_args={"connect_timeout": 3, "read_timeout": 5, "write_timeout": 5},
+        )
     except Exception:
         logger.error("db engine creation failed; recording disabled")
         return NullRecorder()

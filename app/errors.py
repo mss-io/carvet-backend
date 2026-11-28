@@ -26,7 +26,7 @@ def _set_codes(request: Request, codes: list[str]) -> None:
     request.state.error_codes = codes
 
 
-QUERY_FIELDS = frozenset({"q", "year", "make", "model", "limit"})
+QUERY_FIELDS = frozenset({"q", "year", "make", "model", "limit", "days"})
 
 
 def _code(loc: list[Any], type_: str) -> str:
@@ -35,6 +35,8 @@ def _code(loc: list[Any], type_: str) -> str:
         return f"{loc[-1]}:{type_}"
     if len(loc) == 2 and loc[0] == "query" and loc[1] in QUERY_FIELDS:
         return f"{loc[1]}:{type_}"
+    if loc and loc[0] == "query":
+        return f"query:{type_}"
     return f"body:{type_}" if loc else type_
 
 

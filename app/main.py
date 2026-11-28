@@ -86,6 +86,7 @@ class MetricsMiddleware:
             await self.app(scope, receive, send)
             return
         start = time.perf_counter()
+        end: float | None = None
         status: int | None = None
         if scope["path"].lower().startswith("/internal"):
             # Gate the whole prefix before routing so wrong methods/redirects cannot reveal the route.
@@ -111,10 +112,13 @@ class MetricsMiddleware:
                 return
 
         async def send_wrapper(message: Message) -> None:
-            nonlocal status
+            nonlocal status, end
             if message["type"] == "http.response.start":
                 status = message["status"]
             await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                # Background tasks run after this point; they must not count as request latency.
+                end = time.perf_counter()
 
         try:
             await self.app(scope, receive, send_wrapper)
@@ -125,7 +129,8 @@ class MetricsMiddleware:
             raise
         finally:
             if status is not None:
-                self._record(scope, status, (time.perf_counter() - start) * 1000)
+                stop = end if end is not None else time.perf_counter()
+                self._record(scope, status, (stop - start) * 1000)
 
     @staticmethod
     def _record(scope: Scope, status: int, latency_ms: float) -> None:

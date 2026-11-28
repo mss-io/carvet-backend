@@ -195,3 +195,18 @@ def test_internal_gated_before_routing(fake_models_dir):
             assert r.json()["detail"][0]["type"] == "not_found"
     with TestClient(create_app(s)) as c:
         assert c.get("/internal/stats", headers={"host": ADMIN.upper()}).status_code == 200
+
+
+def test_latency_excludes_background_db_write(client, valid):
+    import time
+
+    class SlowRecorder(NullRecorder):
+        def record_prediction(self, rec):
+            time.sleep(0.3)
+
+    client.app.state.recorder = SlowRecorder()
+    t0 = time.perf_counter()
+    assert client.post("/predict", json=valid).status_code == 200
+    assert time.perf_counter() - t0 >= 0.3  # the request call itself waited for the task
+    p95 = client.app.state.metrics.snapshot()["routes"]["predict"]["p95_ms"]
+    assert p95 < 150

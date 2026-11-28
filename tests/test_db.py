@@ -224,3 +224,46 @@ def test_migrate_main_requires_url(monkeypatch, capsys):
     monkeypatch.delenv("CARVET_MIGRATE_DB_URL", raising=False)
     assert main() != 0
     assert "CARVET_MIGRATE_DB_URL" in capsys.readouterr().err
+
+
+def test_pool_timeout_marks_down_without_raising():
+    from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+
+    class Boom:
+        def begin(self):
+            raise PoolTimeoutError("QueuePool limit reached")
+
+    r = DbRecorder(Boom(), retry_interval_s=3600)
+    try:
+        r.record_prediction(sample_record())
+        assert r.failures == 1 and r.status == "down"
+    finally:
+        r.close()
+
+
+def test_mysql_engine_bounds_waits(monkeypatch):
+    import app.db as db
+
+    seen = {}
+
+    def fake_create_engine(url, **kw):
+        seen.update(kw)
+        return create_engine("sqlite://")
+
+    monkeypatch.setattr(db, "create_engine", fake_create_engine)
+    r = make_recorder("mysql+pymysql://u:p@h/db")
+    r.close()
+    assert seen["connect_args"] == {"connect_timeout": 3, "read_timeout": 5, "write_timeout": 5}
+    assert seen["pool_timeout"] == 5 and seen["pool_recycle"] == 1800 and seen["pool_pre_ping"] is True
+
+
+def test_carvet_logger_warning_has_handler(capfd):
+    import logging
+
+    from app.logging_setup import configure_logging
+
+    configure_logging("WARNING")
+    logging.getLogger("carvet.db").warning("db ping failed")
+    logging.getLogger("carvet.db").info("hidden")
+    err = capfd.readouterr().err
+    assert "WARNING carvet.db: db ping failed" in err and "hidden" not in err

@@ -122,6 +122,8 @@ def test_dashboard_page(admin_client_db, sqlite_recorder):
 def test_dashboard_bad_days(admin_client_db):
     r = admin_client_db.get("/internal/dashboard?days=3")
     assert r.status_code == 422 and "detail" in r.json()
+    codes = admin_client_db.app.state.metrics.snapshot()["routes"]["internal"]["error_codes"]
+    assert any(c.startswith("days:") for c in codes) and not any(c.startswith("body:") for c in codes)
 
 
 def test_dashboard_db_disabled(admin_client):
