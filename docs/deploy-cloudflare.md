@@ -113,6 +113,25 @@ The API only serves `/internal/*` when the `Host` header equals `CARVET_ADMIN_HO
 
 If the API runs in Kubernetes instead of on the VM, the Service URL is the address cloudflared can reach: the cluster Service (`http://<service>.<namespace>.svc:<port>`) when cloudflared runs in the cluster, otherwise a NodePort or LoadBalancer address.
 
+### Open the dashboard from the bare admin hostname
+
+So that `https://carvet-admin.<domain>/` goes straight to the dashboard, add a redirect rule on the zone. The API itself has no page at `/`.
+
+1. In the Cloudflare dashboard, select your domain, then go to **Rules > Overview** and select **Create rule > Redirect Rule** (older dashboards: **Rules > Redirect Rules > Create rule**).
+2. **Rule name:** `Carvet admin root to dashboard`.
+3. **If incoming requests match:** **Custom filter expression**, then either build it with the fields (**Hostname** equals `carvet-admin.<domain>` AND **URI Path** equals `/`) or select **Edit expression** and paste:
+
+   ```
+   (http.host eq "carvet-admin.<domain>" and http.request.uri.path eq "/")
+   ```
+
+4. **Then:** **Type** Static, **URL** `https://carvet-admin.<domain>/internal/dashboard`, **Status code** `302`, **Preserve query string** off.
+5. Select **Deploy**.
+
+Use `302`, not the default `301`: browsers cache a `301` with no expiry, so a later change to the rule would not reach people who already opened the page. The rule only matches the exact path `/` on the admin hostname, so `carvet-api.<domain>` and every other path are untouched. Access still asks for the email login: the redirect only changes where the browser goes next.
+
+Check: `curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" https://carvet-admin.<domain>/` prints `302 https://carvet-admin.<domain>/internal/dashboard`.
+
 ## 5. Worker settings (frontend repo)
 
 The Worker is the only client of `carvet-api.<domain>`. Its code lives in the frontend repo (spec section 15); these are the Cloudflare settings it needs.
