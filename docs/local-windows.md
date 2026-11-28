@@ -48,10 +48,9 @@ uv --version
 ```powershell
 git clone <repo-url> carvet-backend
 cd carvet-backend
-git checkout feat/backend-v1
 ```
 
-Skip the `git checkout` line if the branch you need is already the default. Clone with a current Git. The repository has a `.gitattributes` file that keeps the files in `models/` byte for byte, so Windows does not change their line endings.
+Clone with a current Git. The repository has a `.gitattributes` file that keeps the files in `models/` byte for byte, so Windows does not change their line endings.
 
 ## Install Python and packages
 

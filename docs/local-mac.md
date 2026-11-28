@@ -41,10 +41,7 @@ uv --version
 ```zsh
 git clone <repo-url> carvet-backend
 cd carvet-backend
-git checkout feat/backend-v1
 ```
-
-Skip the `git checkout` line if the branch you need is already the default.
 
 ## Install Python and packages
 
