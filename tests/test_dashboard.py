@@ -190,7 +190,7 @@ def test_top_makes_capped_but_drift_uses_all(seeded, sqlite_recorder, client):
     assert "make:Toyota" in mix["drift_flags"]
 
 
-@pytest.mark.parametrize("target", ["bucket_traffic", "route_totals", "route_series"])
+@pytest.mark.parametrize("target", ["bucket_traffic", "route_totals", "summarize", "activity_series"])
 def test_dashboard_helper_failure_is_not_500(admin_client_db, monkeypatch, target):
     import app.routes.internal as internal
 
@@ -200,3 +200,99 @@ def test_dashboard_helper_failure_is_not_500(admin_client_db, monkeypatch, targe
     monkeypatch.setattr(internal, target, boom)
     r = admin_client_db.get("/internal/dashboard")
     assert r.status_code == 200 and "Database unavailable" in r.text
+
+
+# ---- plain-language summary and chart series (dashboard redesign) ----
+
+from app.dashboard import activity_series, describe_error, summarize  # noqa: E402
+
+
+def _row(minute, route, count, ok=None, r4=0, r5=0, p50=None, p95=None):
+    return {"minute": minute, "route": route, "count": count, "status_2xx": count - r4 - r5 if ok is None else ok,
+            "status_4xx": r4, "status_5xx": r5, "p50_ms": p50, "p95_ms": p95}
+
+
+NOW = datetime(2026, 1, 2, 12, 30)
+
+
+def test_activity_series_groups_routes_and_fills_empty_hours():
+    rows = [
+        _row(NOW - timedelta(minutes=5), "predict", 4, r4=1, p50=10.0, p95=30.0),
+        _row(NOW - timedelta(minutes=4), "predict", 2, p50=20.0, p95=50.0),
+        _row(NOW - timedelta(minutes=5), "search", 3),
+        _row(NOW - timedelta(minutes=5), "vehicles", 1),
+        _row(NOW - timedelta(minutes=5), "meta", 2),
+        _row(NOW - timedelta(minutes=5), "health", 60),            # system traffic: not a user series
+        _row(NOW - timedelta(hours=3), "other", 1, r4=1, r5=1),     # 5xx counts as a failure anywhere
+    ]
+    s = activity_series(rows, 1, now=NOW)
+    assert len(s["labels"]) == 25 and s["labels"][-1] == "2026-01-02T12:00:00Z"  # every hour, gaps as zero
+    last = -1
+    assert s["predictions"][last] == 6 and s["searches"][last] == 4 and s["form_loads"][last] == 2
+    assert s["rejected"][last] == 1 and s["failed"][last] == 0
+    assert s["failed"][s["labels"].index("2026-01-02T09:00:00Z")] == 1
+    assert s["rejected"][s["labels"].index("2026-01-02T09:00:00Z")] == 0  # 4xx on "other" is not user input
+    assert s["typical_ms"][last] == round((10 * 4 + 20 * 2) / 6, 1) and s["slowest_ms"][last] == 50.0
+    assert s["typical_ms"][0] is None and s["predictions"][0] == 0
+    assert activity_series([], 30, now=NOW)["labels"][-1] == "2026-01-02T00:00:00Z"  # 30 d: one point per day
+    assert len(activity_series([], 30, now=NOW)["labels"]) == 31
+    week = activity_series([_row(NOW - timedelta(hours=1), "predict", 3)], 7, now=NOW)  # 7 d: 6-hour periods
+    assert week["unit"] == "6 hours" and week["labels"][-1] == "2026-01-02T12:00:00Z"
+    assert week["labels"][-2] == "2026-01-02T06:00:00Z" and len(week["labels"]) == 29
+    assert week["predictions"][-2] == 3  # 11:30 falls in the 06:00-12:00 period
+
+
+def _data(errors=(), misses=(), flags=(), n=0, mae=None):
+    return {"errors": list(errors), "search_misses": list(misses), "input_mix": {"drift_flags": list(flags)},
+            "accuracy": {"n": n, "mae": mae, "rmse": None, "threshold_mae": 0.617, "threshold_rmse": 0.888}}
+
+
+def test_summarize_all_good():
+    rows = [_row(NOW, "predict", 10, r4=1, p50=12.0, p95=40.0), _row(NOW, "health", 99)]
+    s = summarize(rows, _data(n=40, mae=0.4))
+    assert s["totals"]["predictions"] == 10 and s["totals"]["health_checks"] == 99
+    assert s["totals"]["rejected"] == 1 and s["rejected_share"] == pytest.approx(0.1)
+    assert s["typical_ms"] == 12.0 and s["slowest_ms"] == 40.0
+    checks = {c["key"]: c for c in s["checks"]}
+    assert checks["failures"]["status"] == "good" and checks["accuracy"]["status"] == "good"
+    assert checks["drift"]["status"] == "good"
+    assert s["overall"] == "good" and "working normally" in s["headline"]
+
+
+def test_summarize_flags_problems_in_plain_words():
+    rows = [_row(NOW, "predict", 10, r5=2)]
+    s = summarize(rows, _data(flags=["fuel_type:E"], n=40, mae=0.7))
+    checks = {c["key"]: c for c in s["checks"]}
+    assert checks["failures"]["status"] == "critical" and "2" in checks["failures"]["value"]
+    assert checks["accuracy"]["status"] == "warning"
+    assert checks["drift"]["status"] == "warning" and "Fuel type" in checks["drift"]["note"]
+    assert s["overall"] == "critical" and "attention" in s["headline"].lower()
+
+
+def test_summarize_without_data_is_neutral():
+    s = summarize([], _data())
+    checks = {c["key"]: c for c in s["checks"]}
+    assert checks["accuracy"]["status"] == "neutral" and checks["failures"]["status"] == "good"
+    assert s["typical_ms"] is None and s["rejected_share"] is None
+    assert s["overall"] == "good"
+
+
+def test_summarize_few_accuracy_rows_are_marked_rough():
+    checks = {c["key"]: c for c in summarize([], _data(n=3, mae=0.2))["checks"]}
+    assert checks["accuracy"]["status"] == "good" and "only 3" in checks["accuracy"]["note"]
+
+
+@pytest.mark.parametrize("code,expected", [
+    ("model_year:out_of_range:2027", "Model year 2027 is outside the years the model knows"),
+    ("model_year:out_of_range:other", "Model year is outside the years the model knows"),
+    ("make:unknown_category", "Make is not a value the model knows"),
+    ("cylinders:int_type", "Cylinders must be a whole number"),
+    ("engine_size_l:finite_number", "Engine size must be a real number"),
+    ("body:extra_forbidden", "The request had a field the API does not accept"),
+    ("q:query_length", "Search text was too short or too long"),
+    ("not_found", "Someone opened an address that does not exist"),
+    ("too_large", "The request was too large"),
+    ("fuel_type:something_new", "Fuel type: something new"),
+])
+def test_describe_error(code, expected):
+    assert describe_error(code) == expected

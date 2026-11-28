@@ -7,7 +7,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException
 
-from app.dashboard import bucket_traffic, fetch_dashboard, route_series, route_totals
+from app.dashboard import (
+    activity_series,
+    bucket_traffic,
+    describe_error,
+    fetch_dashboard,
+    route_totals,
+    summarize,
+)
 
 logger = logging.getLogger("carvet.dashboard")
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent.parent / "templates")
@@ -59,17 +66,24 @@ def dashboard(request: Request, days: int = 1):
         ctx["status"] = "disabled"
     else:
         try:
-            data = fetch_dashboard(engine, days, state.search, state.bundle.card)
-            buckets = bucket_traffic(data["traffic"], days)
+            card = state.bundle.card
+            data = fetch_dashboard(engine, days, state.search, card)
+            errors = [{**e, "text": describe_error(e["code"])} for e in data["errors"]]
+            activity = activity_series(data["traffic"], days)
             ctx.update(
                 data=data,
-                buckets=buckets,
+                buckets=bucket_traffic(data["traffic"], days),
                 routes=route_totals(data["traffic"]),
+                summary=summarize(data["traffic"], data),
+                errors=errors,
+                activity=activity,
+                fuel_labels=card.fuel_labels,
                 chart_data={
-                    "series": route_series(buckets),
-                    "errors": data["errors"],
+                    "activity": activity,
+                    "errors": errors,
                     "mix": data["input_mix"],
                     "mix_fields": MIX_FIELDS,
+                    "fuel_labels": card.fuel_labels,
                 },
             )
         except Exception:

@@ -190,3 +190,189 @@ def route_totals(rows: list[dict]) -> list[dict]:
         t["err_4xx"] += r["status_4xx"]
         t["err_5xx"] += r["status_5xx"]
     return sorted(totals.values(), key=lambda t: t["route"])
+
+
+# ---- Plain-language summary and chart series for the dashboard page ----
+
+# Routes people use (through the web app) versus traffic the system makes itself.
+USER_ROUTES = {"predict": "predictions", "search": "searches", "vehicles": "searches", "meta": "form_loads"}
+FIELD_LABELS = {
+    "model_year": "Model year", "make": "Make", "vehicle_class": "Vehicle class", "engine_size_l": "Engine size",
+    "cylinders": "Cylinders", "transmission": "Transmission", "fuel_type": "Fuel type", "vehicle_id": "Vehicle ID",
+    "q": "Search text", "year": "Year filter", "model": "Model", "limit": "Result limit", "days": "Date range",
+}
+_TYPE_TEXT = {
+    "unknown_category": "{f} is not a value the model knows",
+    "int_type": "{f} must be a whole number",
+    "int_parsing": "{f} must be a whole number",
+    "float_type": "{f} must be a number",
+    "float_parsing": "{f} must be a number",
+    "finite_number": "{f} must be a real number",
+    "string_type": "{f} must be text",
+    "missing": "{f} was missing",
+    "literal_error": "{f} has a value that is not allowed",
+}
+_WHOLE_TEXT = {
+    "body:extra_forbidden": "The request had a field the API does not accept",
+    "body:json_invalid": "The request was not valid JSON",
+    "body:model_attributes_type": "The request body was not a JSON object",
+    "not_found": "Someone opened an address that does not exist",
+    "method_not_allowed": "The request used the wrong method",
+    "too_large": "The request was too large",
+    "rate_limited": "Too many requests from one place",
+    "internal_error": "The service failed while answering",
+}
+STATUS_RANK = {"good": 0, "neutral": 0, "warning": 1, "critical": 2}
+FEW_ROWS = 30
+
+
+def describe_error(code: str) -> str:
+    """Turn an error code such as 'model_year:out_of_range:2027' into a short sentence."""
+    if code in _WHOLE_TEXT:
+        return _WHOLE_TEXT[code]
+    field, _, rest = code.partition(":")
+    kind, _, value = rest.partition(":")
+    name = FIELD_LABELS.get(field, field.replace("_", " ").capitalize())
+    if kind == "out_of_range":
+        year = f" {value}" if value and value != "other" else ""
+        if field == "model_year":
+            return f"{name}{year} is outside the years the model knows"
+        return f"{name} is outside the range the model knows"
+    if kind == "query_length":
+        return f"{name} was too short or too long"
+    if kind in _TYPE_TEXT:
+        return _TYPE_TEXT[kind].format(f=name)
+    return f"{name}: {kind.replace('_', ' ')}" if kind else code.replace("_", " ")
+
+
+def _bucket_start(minute: datetime, unit: str) -> datetime:
+    if unit == "hour":
+        return minute.replace(minute=0)
+    if unit == "6 hours":
+        return minute.replace(hour=minute.hour - minute.hour % 6, minute=0)
+    return minute.replace(hour=0, minute=0)
+
+
+def activity_series(rows: list[dict], days: int, now: datetime | None = None) -> dict:
+    """Chart series over the whole range: one point per hour (1 day), 6 hours (7 days) or day (30 days).
+
+    Empty periods are zero (counts) or None (timings), so the time axis never skips a gap.
+    """
+    unit = "day" if days >= 30 else "6 hours" if days >= 7 else "hour"
+    step = {"day": timedelta(days=1), "6 hours": timedelta(hours=6), "hour": timedelta(hours=1)}[unit]
+    end = _bucket_start((now or datetime.now(UTC).replace(tzinfo=None)).replace(second=0, microsecond=0), unit)
+    start = _bucket_start(end - timedelta(days=days), unit)
+    labels, t = [], start
+    while t <= end:
+        labels.append(t.strftime("%Y-%m-%dT%H:%M:00Z"))
+        t += step
+    pos = {label: i for i, label in enumerate(labels)}
+    n = len(labels)
+    out = {k: [0] * n for k in ("predictions", "searches", "form_loads", "rejected", "failed")}
+    p50w, p50n, slowest = [0.0] * n, [0] * n, [None] * n
+    for r in rows:
+        i = pos.get(_bucket_start(r["minute"], unit).strftime("%Y-%m-%dT%H:%M:00Z"))
+        if i is None:
+            continue
+        group = USER_ROUTES.get(r["route"])
+        if group:
+            out[group][i] += r["count"]
+            out["rejected"][i] += r["status_4xx"]
+        out["failed"][i] += r["status_5xx"]
+        if r["route"] == "predict":
+            if r["p50_ms"] is not None:
+                p50w[i] += r["p50_ms"] * r["count"]
+                p50n[i] += r["count"]
+            if r["p95_ms"] is not None:
+                slowest[i] = max(slowest[i] or 0.0, r["p95_ms"])
+    out["typical_ms"] = [round(w / c, 1) if c else None for w, c in zip(p50w, p50n)]
+    out["slowest_ms"] = slowest
+    out["labels"] = labels
+    out["unit"] = unit
+    return out
+
+
+def summarize(rows: list[dict], data: dict) -> dict:
+    """Totals and plain-language checks for the top of the dashboard."""
+    totals = {"predictions": 0, "searches": 0, "form_loads": 0, "health_checks": 0, "rejected": 0, "failed": 0}
+    p50w, p50n, slowest = 0.0, 0, None
+    for r in rows:
+        group = USER_ROUTES.get(r["route"])
+        if group:
+            totals[group] += r["count"]
+            totals["rejected"] += r["status_4xx"]
+        elif r["route"] == "health":
+            totals["health_checks"] += r["count"]
+        totals["failed"] += r["status_5xx"]
+        if r["route"] == "predict":
+            if r["p50_ms"] is not None:
+                p50w += r["p50_ms"] * r["count"]
+                p50n += r["count"]
+            if r["p95_ms"] is not None:
+                slowest = max(slowest or 0.0, r["p95_ms"])
+    user = totals["predictions"] + totals["searches"] + totals["form_loads"]
+    totals["user_requests"] = user
+
+    checks = []
+    failed = totals["failed"]
+    checks.append({
+        "key": "failures", "title": "Service failures",
+        "status": "good" if failed == 0 else "critical",
+        "value": "None" if failed == 0 else f"{failed:,} failed",
+        "note": "The service answered every request without crashing." if failed == 0
+        else "Some requests failed on the server. Check the logs (kubectl logs or docker compose logs).",
+    })
+
+    acc = data["accuracy"]
+    if not acc["n"] or acc["mae"] is None:
+        checks.append({
+            "key": "accuracy", "title": "Prediction accuracy", "status": "neutral", "value": "No data yet",
+            "note": "Accuracy is measured when someone picks a real vehicle in search and then predicts it. "
+                    "None of those happened in this period.",
+        })
+    else:
+        ok = acc["mae"] <= acc["threshold_mae"]
+        rough = f" Based on only {acc['n']} predictions, so treat it as rough." if acc["n"] < FEW_ROWS else ""
+        checks.append({
+            "key": "accuracy", "title": "Prediction accuracy", "status": "good" if ok else "warning",
+            "value": f"{acc['mae']:.2f} L/100 km off on average",
+            "note": (f"Within the {acc['threshold_mae']} L/100 km the model was tested at." if ok
+                     else f"Higher than the {acc['threshold_mae']} L/100 km the model was tested at. "
+                          "Investigate before it grows (see the monthly protocol).") + rough,
+        })
+
+    flags = data["input_mix"]["drift_flags"]
+    names = sorted({FIELD_LABELS.get(f.split(":", 1)[0], f) for f in flags})
+    checks.append({
+        "key": "drift", "title": "Cars people ask about",
+        "status": "good" if not flags else "warning",
+        "value": "Similar to the training data" if not flags else f"{len(flags)} value(s) differ",
+        "note": "The mix of cars in real requests looks like the cars the model learned from." if not flags
+        else f"{', '.join(names)}: real requests differ from the training data by more than 10 points. "
+             "Predictions for unusual cars can be less reliable.",
+    })
+
+    misses = sum(m["count"] for m in data["search_misses"])
+    checks.append({
+        "key": "misses", "title": "Searches with no result", "status": "neutral",
+        "value": f"{misses:,}" if misses else "None",
+        "note": "Names people typed that matched no car. Frequent ones may need a new alternative spelling."
+        if misses else "Every search found at least one car.",
+    })
+
+    overall = max((c["status"] for c in checks), key=lambda s: STATUS_RANK[s])
+    overall = "good" if overall == "neutral" else overall
+    headline = {
+        "good": "Everything is working normally.",
+        "warning": "Working, but something needs a look.",
+        "critical": "Needs attention: the service had failures.",
+    }[overall]
+    return {
+        "totals": totals,
+        "rejected_share": totals["rejected"] / user if user else None,
+        "typical_ms": round(p50w / p50n, 1) if p50n else None,
+        "slowest_ms": slowest,
+        "checks": checks,
+        "overall": overall,
+        "headline": headline,
+    }

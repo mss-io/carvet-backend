@@ -5,115 +5,430 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Carvet monitoring</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 1.5rem; max-width: 70rem; }
-  table { border-collapse: collapse; margin: .5rem 0 1.5rem; }
-  th, td { border: 1px solid #bbb; padding: .2rem .6rem; text-align: right; }
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,0.10);
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --muted: #a3a3a3;
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --neutral: #9c9c9c;
+    --good-ink: #006c10;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10);
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --muted: #6b6b6b;
+      --good-ink: #53c556;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 72rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+  h1 { font-size: 1.6rem; margin: 0; }
+  h2 { font-size: 1.15rem; margin: 0 0 .25rem; }
+  h3 { font-size: 1rem; margin: 1rem 0 .25rem; }
+  p { margin: .25rem 0; }
+  .sub, .hint { color: var(--ink-2); }
+  .hint { font-size: .9rem; }
+  header { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: end; justify-content: space-between; margin-bottom: 1rem; }
+  .range { display: flex; gap: .25rem; padding: .25rem; background: var(--surface); border: 1px solid var(--ring); border-radius: 999px; }
+  .range a { padding: .3rem .9rem; border-radius: 999px; color: var(--ink); text-decoration: none; }
+  .range a[aria-current="page"] { background: var(--ink); color: var(--surface); font-weight: 600; }
+  .card { background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+  .banner { display: flex; gap: .75rem; align-items: center; font-size: 1.1rem; font-weight: 600; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+  .kpi .label { color: var(--ink-2); font-size: .9rem; }
+  .kpi .value { font-size: 1.8rem; font-weight: 600; line-height: 1.2; }
+  .kpi.hero .value { font-size: 3rem; }
+  .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+  .check .head { display: flex; gap: .5rem; align-items: center; font-weight: 600; }
+  .check .value { font-size: 1.15rem; font-weight: 600; margin: .35rem 0 .15rem; }
+  .badge { display: inline-flex; align-items: center; gap: .3rem; font-size: .8rem; font-weight: 600; color: var(--ink-2); margin-left: auto; }
+  .dot { width: 18px; height: 18px; flex: none; }
+  .chart-box { position: relative; width: 100%; }
+  details { margin-top: .5rem; }
+  summary { cursor: pointer; color: var(--ink-2); font-size: .9rem; }
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; margin: .5rem 0; font-size: .9rem; }
+  th, td { border-bottom: 1px solid var(--grid); padding: .3rem .7rem; text-align: right; font-variant-numeric: tabular-nums; }
+  th { color: var(--ink-2); font-weight: 600; }
   th:first-child, td:first-child { text-align: left; }
-  .chart { max-width: 60rem; height: 18rem; }
-  .flag { color: #b00020; font-weight: bold; }
-  nav a { margin-right: 1rem; }
+  .meter { position: relative; height: 12px; border-radius: 6px; background: color-mix(in srgb, var(--s1) 18%, var(--surface)); margin: .75rem 0 1.5rem; max-width: 36rem; }
+  .meter .fill { position: absolute; inset: 0 auto 0 0; border-radius: 6px; background: var(--s1); }
+  .meter.warn .fill { background: var(--warning); }
+  .meter .mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); }
+  .meter .mark span { position: absolute; top: 18px; transform: translateX(-50%); white-space: nowrap; font-size: .8rem; color: var(--ink-2); }
+  .flagged td:first-child::after { content: "  differs"; color: var(--ink-2); font-weight: 600; }
+  dl { margin: .5rem 0 0; } dt { font-weight: 600; margin-top: .5rem; } dd { margin: 0 0 0 1rem; color: var(--ink-2); }
+  .empty { color: var(--ink-2); padding: 1rem 0; }
 </style>
 </head>
 <body>
-<h1>Carvet monitoring</h1>
-<nav>
-  {% for d, label in [(1, "24 h"), (7, "7 d"), (30, "30 d")] %}
-    <a href="?days={{ d }}"{% if d == days %} aria-current="page"{% endif %}>{% if d == days %}<strong>{{ label }}</strong>{% else %}{{ label }}{% endif %}</a>
-  {% endfor %}
-</nav>
+<main>
+{% macro status_icon(s) -%}
+  {%- if s == "good" -%}
+  <svg class="dot" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="9" fill="var(--good)"/><path d="M5 9.3l2.6 2.5L13 6.5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  {%- elif s == "warning" -%}
+  <svg class="dot" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="9" fill="var(--warning)"/><path d="M9 4.5v5.5" stroke="#0b0b0b" stroke-width="2" stroke-linecap="round"/><circle cx="9" cy="13.2" r="1.2" fill="#0b0b0b"/></svg>
+  {%- elif s == "critical" -%}
+  <svg class="dot" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="9" fill="var(--critical)"/><path d="M6 6l6 6M12 6l-6 6" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>
+  {%- else -%}
+  <svg class="dot" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="none" stroke="var(--neutral)" stroke-width="2"/><path d="M5.5 9h7" stroke="var(--neutral)" stroke-width="2" stroke-linecap="round"/></svg>
+  {%- endif -%}
+{%- endmacro %}
+{% set status_word = {"good": "Good", "warning": "Check", "critical": "Problem", "neutral": "Info"} %}
+
+<header>
+  <div>
+    <h1>Carvet monitoring</h1>
+    <p class="sub">How the fuel prediction service is doing: how much it is used, whether it answers correctly and fast, and whether its predictions are still accurate.</p>
+  </div>
+  <nav class="range" aria-label="Time range">
+    {% for d, label in [(1, "Last 24 hours"), (7, "Last 7 days"), (30, "Last 30 days")] %}
+      <a href="?days={{ d }}"{% if d == days %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+</header>
 
 {% if status == "disabled" %}
-  <p>Database not configured. Set CARVET_DB_URL to enable monitoring.</p>
+  <div class="card"><p class="banner">{{ status_icon("neutral") }} Database not configured.</p>
+  <p class="hint">The service works, but it is not saving any history, so there is nothing to show here. Set CARVET_DB_URL to enable monitoring.</p></div>
 {% elif status == "unavailable" %}
-  <p>Database unavailable. Check the logs and try again.</p>
+  <div class="card"><p class="banner">{{ status_icon("critical") }} Database unavailable.</p>
+  <p class="hint">The service keeps answering requests, but this page cannot read its history right now. Check the logs and try again.</p></div>
 {% else %}
+{% set t = summary.totals %}
 
-<h2>1. Requests and errors per route</h2>
-<div class="chart"><canvas id="chart-traffic"></canvas></div>
-<div class="chart"><canvas id="chart-errors-time"></canvas></div>
-<div class="chart"><canvas id="chart-latency"></canvas></div>
-<table>
-  <tr><th>Bucket (UTC)</th><th>Route</th><th>Requests</th><th>2xx</th><th>4xx</th><th>5xx</th><th>p50 ms</th><th>Worst-minute p95 ms</th></tr>
-  {% for b in buckets %}
-  <tr><td>{{ b.bucket }}</td><td>{{ b.route }}</td><td>{{ b.count }}</td><td>{{ b.ok }}</td><td>{{ b.err_4xx }}</td><td>{{ b.err_5xx }}</td><td>{{ b.p50_ms if b.p50_ms is not none else "-" }}</td><td>{{ b.p95_ms if b.p95_ms is not none else "-" }}</td></tr>
-  {% else %}<tr><td colspan="8">No traffic recorded.</td></tr>{% endfor %}
-</table>
-<table>
-  <tr><th>Route</th><th>Requests</th><th>4xx</th><th>5xx</th></tr>
-  {% for t in routes %}
-  <tr><td>{{ t.route }}</td><td>{{ t.count }}</td><td>{{ t.err_4xx }}</td><td>{{ t.err_5xx }}</td></tr>
-  {% else %}<tr><td colspan="4">No traffic recorded.</td></tr>{% endfor %}
-</table>
+<section class="card" aria-labelledby="overall">
+  <p class="banner" id="overall">{{ status_icon(summary.overall) }} {{ summary.headline }}</p>
+  <p class="hint">Showing the {{ {1: "last 24 hours", 7: "last 7 days", 30: "last 30 days"}[days] }}. Times are in your local time zone.</p>
+</section>
 
-<h2>2. Top error codes</h2>
-<div class="chart"><canvas id="chart-errors"></canvas></div>
-<table>
-  <tr><th>Code</th><th>Count</th></tr>
-  {% for e in data.errors %}<tr><td>{{ e.code }}</td><td>{{ e.count }}</td></tr>
-  {% else %}<tr><td colspan="2">None.</td></tr>{% endfor %}
-</table>
+<section class="kpis" aria-label="Headline numbers">
+  <div class="card kpi hero"><div class="label">Predictions made</div><div class="value">{{ "{:,}".format(t.predictions) }}</div>
+    <p class="hint">Fuel and CO2 estimates the service gave.</p></div>
+  <div class="card kpi"><div class="label">Car searches</div><div class="value">{{ "{:,}".format(t.searches) }}</div>
+    <p class="hint">Look-ups of a car by name, and of its versions.</p></div>
+  <div class="card kpi"><div class="label">Requests with invalid input</div>
+    <div class="value">{{ "%.1f%%"|format(summary.rejected_share * 100) if summary.rejected_share is not none else "-" }}</div>
+    <p class="hint">{{ "{:,}".format(t.rejected) }} of {{ "{:,}".format(t.user_requests) }} were turned away, usually for a typo or an unsupported value. A few percent is normal.</p></div>
+  <div class="card kpi"><div class="label">Typical answer time</div>
+    <div class="value">{{ "%.0f ms"|format(summary.typical_ms) if summary.typical_ms is not none else "-" }}</div>
+    <p class="hint">For a prediction{% if summary.slowest_ms is not none %}; the slowest minute was {{ "%.0f"|format(summary.slowest_ms) }} ms{% endif %}. Under 1,000 ms (1 second) feels instant.</p></div>
+</section>
 
-<h2>3. Top search misses</h2>
-<table>
-  <tr><th>Normalized query</th><th>Count</th></tr>
-  {% for m in data.search_misses %}<tr><td>{{ m.query }}</td><td>{{ m.count }}</td></tr>
-  {% else %}<tr><td colspan="2">None.</td></tr>{% endfor %}
-</table>
-
-<h2>4. Input mix vs training</h2>
-<p>Drift flags (more than 10 points apart):
-  {% for f in data.input_mix.drift_flags %}<span class="flag">{{ f }}</span> {% else %}none{% endfor %}</p>
-{% for field in mix_fields %}
-<h3>{{ field }}</h3>
-<div class="chart"><canvas id="chart-mix-{{ field }}"></canvas></div>
-<table>
-  <tr><th>Value</th><th>Logged share</th><th>Training share</th></tr>
-  {% for value, s in data.input_mix[field].items() %}
-  <tr><td>{{ value }}</td><td>{{ "%.1f"|format(s.logged_share * 100) }}%</td><td>{{ "%.1f"|format(s.training_share * 100) }}%</td></tr>
+<section class="checks" aria-label="Health checks">
+  {% for c in summary.checks %}
+  <div class="card check">
+    <div class="head">{{ status_icon(c.status) }} {{ c.title }}<span class="badge">{{ status_word[c.status] }}</span></div>
+    <div class="value">{{ c.value }}</div>
+    <p class="hint">{{ c.note }}</p>
+  </div>
   {% endfor %}
-</table>
-{% endfor %}
-<p>The model_year training share uses the vehicles CSV as a proxy.</p>
+</section>
 
-<h2>5. Accuracy</h2>
-<table>
-  <tr><th>Rows with vehicle_id</th><th>MAE</th><th>RMSE</th><th>Threshold MAE</th><th>Threshold RMSE</th></tr>
-  <tr><td>{{ data.accuracy.n }}</td>
-    <td>{{ "%.3f"|format(data.accuracy.mae) if data.accuracy.mae is not none else "-" }}</td>
-    <td>{{ "%.3f"|format(data.accuracy.rmse) if data.accuracy.rmse is not none else "-" }}</td>
-    <td>{{ data.accuracy.threshold_mae }}</td><td>{{ data.accuracy.threshold_rmse }}</td></tr>
-</table>
+<section class="card" aria-labelledby="h-usage">
+  <h2 id="h-usage">How much the service is used</h2>
+  <p class="hint">Requests from people using the web app, per {{ activity.unit }}. Automatic health checks from the server ({{ "{:,}".format(t.health_checks) }} in this period) are left out. The last point is the period still in progress, so it is usually lower.</p>
+  <div class="chart-box" style="height: 300px"><canvas id="chart-usage" role="img" aria-label="Line chart of predictions, searches and form loads over time. The numbers are in the table below."></canvas></div>
+  <details><summary>Show the numbers</summary><div class="table-wrap"><table>
+    <tr><th>Period starting (UTC)</th><th>Predictions</th><th>Searches</th><th>Form loads</th></tr>
+    {% for i in range(activity.labels|length) if activity.predictions[i] or activity.searches[i] or activity.form_loads[i] %}
+    <tr><td>{{ activity.labels[i] }}</td><td>{{ activity.predictions[i] }}</td><td>{{ activity.searches[i] }}</td><td>{{ activity.form_loads[i] }}</td></tr>
+    {% else %}<tr><td colspan="4">No requests in this period.</td></tr>{% endfor %}
+  </table></div></details>
+</section>
+
+<section class="card" aria-labelledby="h-problems">
+  <h2 id="h-problems">Problems over time</h2>
+  <p class="hint"><strong>Invalid input</strong> means the request was turned away because a value was wrong (for example a model year the model does not know). That is the user's or the app's mistake, and the service handled it correctly. <strong>Failed</strong> means the service itself broke while answering: this should always be zero.</p>
+  <div class="chart-box" style="height: 240px"><canvas id="chart-problems" role="img" aria-label="Column chart of invalid-input and failed requests per period. The numbers are in the table below."></canvas></div>
+  <details><summary>Show the numbers</summary><div class="table-wrap"><table>
+    <tr><th>Period starting (UTC)</th><th>Invalid input</th><th>Failed</th></tr>
+    {% for i in range(activity.labels|length) if activity.rejected[i] or activity.failed[i] %}
+    <tr><td>{{ activity.labels[i] }}</td><td>{{ activity.rejected[i] }}</td><td>{{ activity.failed[i] }}</td></tr>
+    {% else %}<tr><td colspan="3">No problems in this period.</td></tr>{% endfor %}
+  </table></div></details>
+</section>
+
+<section class="card" aria-labelledby="h-speed">
+  <h2 id="h-speed">How fast predictions are answered</h2>
+  <p class="hint"><strong>Typical</strong> is the middle answer time: half of the predictions were faster. <strong>Slowest</strong> is the worst minute in each period (the time 95% of predictions stayed under). Lower is better.</p>
+  <div class="chart-box" style="height: 240px"><canvas id="chart-speed" role="img" aria-label="Line chart of typical and slowest prediction answer times in milliseconds. The numbers are in the table below."></canvas></div>
+  <details><summary>Show the numbers</summary><div class="table-wrap"><table>
+    <tr><th>Period starting (UTC)</th><th>Typical ms</th><th>Slowest ms</th></tr>
+    {% for i in range(activity.labels|length) if activity.typical_ms[i] is not none %}
+    <tr><td>{{ activity.labels[i] }}</td><td>{{ activity.typical_ms[i] }}</td><td>{{ activity.slowest_ms[i] if activity.slowest_ms[i] is not none else "-" }}</td></tr>
+    {% else %}<tr><td colspan="3">No predictions in this period.</td></tr>{% endfor %}
+  </table></div></details>
+</section>
+
+<section class="card" aria-labelledby="h-errors">
+  <h2 id="h-errors">Why requests were turned away</h2>
+  <p class="hint">The most common reasons, most frequent first. If one reason suddenly grows, the web app may be sending something wrong.</p>
+  {% if errors %}
+  <div class="chart-box" style="height: {{ 60 + errors|length * 30 }}px"><canvas id="chart-errors" role="img" aria-label="Bar chart of the most common reasons requests were turned away. The numbers are in the table below."></canvas></div>
+  {% else %}<p class="empty">No requests were turned away in this period.</p>{% endif %}
+  <details><summary>Show the numbers</summary><div class="table-wrap"><table>
+    <tr><th>Reason</th><th>Times</th><th>Code</th></tr>
+    {% for e in errors %}<tr><td>{{ e.text }}</td><td>{{ e.count }}</td><td>{{ e.code }}</td></tr>
+    {% else %}<tr><td colspan="3">None.</td></tr>{% endfor %}
+  </table></div></details>
+</section>
+
+<section class="card" aria-labelledby="h-misses">
+  <h2 id="h-misses">Searches that found nothing</h2>
+  <p class="hint">What people typed when looking for a car, shown simplified (lower case, no accents). If a name keeps coming up, it may be a nickname or spelling worth adding as an alternative name.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Search text</th><th>Times</th></tr>
+    {% for m in data.search_misses %}<tr><td>{{ m.query }}</td><td>{{ m.count }}</td></tr>
+    {% else %}<tr><td colspan="2">Every search found at least one car.</td></tr>{% endfor %}
+  </table></div>
+</section>
+
+<section class="card" aria-labelledby="h-mix">
+  <h2 id="h-mix">Cars people ask about, compared with the training data</h2>
+  <p class="hint">The model learned from a fixed set of cars. Each chart compares the share of each value in <strong>real requests</strong> with its share in the <strong>training data</strong>. A big difference (more than 10 points, marked "differs") does not mean the predictions are wrong, but they can be less reliable for cars the model saw rarely.</p>
+  {% set field_names = {"fuel_type": "Fuel type", "vehicle_class": "Vehicle class", "make": "Make (top 10 in real requests)", "model_year": "Model year (5-year groups)"} %}
+  {% for field in ["fuel_type", "vehicle_class", "make", "model_year"] %}
+    {% set m = data.input_mix[field] %}
+    <h3>{{ field_names[field] }}</h3>
+    {% if m %}
+    <div class="chart-box" style="height: {{ 70 + m|length * 34 }}px"><canvas id="chart-mix-{{ field }}" role="img" aria-label="Bar chart comparing real requests with training data for {{ field_names[field] }}. The numbers are in the table below."></canvas></div>
+    {% else %}<p class="empty">No requests yet.</p>{% endif %}
+    <details><summary>Show the numbers</summary><div class="table-wrap"><table>
+      <tr><th>Value</th><th>Real requests</th><th>Training data</th></tr>
+      {% for value, s in m.items() %}
+      <tr{% if (field ~ ":" ~ value) in data.input_mix.drift_flags %} class="flagged"{% endif %}><td>{% if field == "fuel_type" and value in fuel_labels %}{{ fuel_labels[value] }} ({{ value }}){% else %}{{ value }}{% endif %}</td><td>{{ "%.1f"|format(s.logged_share * 100) }}%</td><td>{{ "%.1f"|format(s.training_share * 100) }}%</td></tr>
+      {% endfor %}
+    </table></div></details>
+  {% endfor %}
+  <p class="hint">The model year training shares come from the vehicle list used for search.</p>
+</section>
+
+<section class="card" aria-labelledby="h-acc">
+  <h2 id="h-acc">Prediction accuracy</h2>
+  {% set acc = data.accuracy %}
+  <p class="hint">When someone picks a real car in search and then predicts it, we compare the prediction with that car's official rating. The average difference should stay at or below {{ acc.threshold_mae }} L/100 km, the error the model had when it was tested on newer cars.</p>
+  {% if acc.n and acc.mae is not none %}
+    {% set scale = [acc.threshold_rmse * 1.25, acc.mae * 1.1]|max %}
+    <p><strong>{{ "%.2f"|format(acc.mae) }} L/100 km</strong> off on average, over {{ acc.n }} predictions{% if acc.n < 30 %} (only a few, so treat it as rough){% endif %}.</p>
+    <div class="meter{% if acc.mae > acc.threshold_mae %} warn{% endif %}" role="img" aria-label="Average error {{ '%.2f'|format(acc.mae) }} against a limit of {{ acc.threshold_mae }}">
+      <div class="fill" style="width: {{ (acc.mae / scale * 100)|round(1) }}%"></div>
+      <div class="mark" style="left: {{ (acc.threshold_mae / scale * 100)|round(1) }}%"><span>limit {{ acc.threshold_mae }}</span></div>
+    </div>
+  {% else %}
+    <p class="empty">No data yet: nobody picked a car in search and then predicted it in this period.</p>
+  {% endif %}
+  <details><summary>Show the numbers</summary><div class="table-wrap"><table>
+    <tr><th>Predictions compared</th><th>Average difference (MAE)</th><th>RMSE</th><th>Limit MAE</th><th>Limit RMSE</th></tr>
+    <tr><td>{{ acc.n }}</td>
+      <td>{{ "%.3f"|format(acc.mae) if acc.mae is not none else "-" }}</td>
+      <td>{{ "%.3f"|format(acc.rmse) if acc.rmse is not none else "-" }}</td>
+      <td>{{ acc.threshold_mae }}</td><td>{{ acc.threshold_rmse }}</td></tr>
+  </table></div></details>
+</section>
+
+<section class="card" aria-labelledby="h-terms">
+  <h2 id="h-terms">What the words mean</h2>
+  <dl>
+    <dt>Request</dt><dd>One question from the web app to the service, for example "predict this car" or "find cars named RAV4".</dd>
+    <dt>Prediction</dt><dd>The service's estimate of a car's fuel consumption (L/100 km) and CO2 (g/km) from its 7 specs.</dd>
+    <dt>Invalid input</dt><dd>A request the service turned away on purpose because a value was wrong or unsupported. The service is working correctly when this happens.</dd>
+    <dt>Failed</dt><dd>The service broke while answering. Any number above zero needs a look at the logs.</dd>
+    <dt>Answer time (ms)</dt><dd>How long the service took to answer, in milliseconds. 1,000 ms is one second.</dd>
+    <dt>Training data</dt><dd>The cars the model learned from (Natural Resources Canada fuel ratings, 1995 to 2026).</dd>
+    <dt>L/100 km</dt><dd>Litres of fuel used per 100 kilometres. Lower is more efficient.</dd>
+  </dl>
+</section>
+
+<details class="card"><summary>Technical details (per route, per period)</summary>
+  <div class="table-wrap"><table>
+    <tr><th>Route</th><th>Requests</th><th>4xx</th><th>5xx</th></tr>
+    {% for r in routes %}<tr><td>{{ r.route }}</td><td>{{ r.count }}</td><td>{{ r.err_4xx }}</td><td>{{ r.err_5xx }}</td></tr>
+    {% else %}<tr><td colspan="4">No traffic recorded.</td></tr>{% endfor %}
+  </table>
+  <table>
+    <tr><th>Bucket (UTC)</th><th>Route</th><th>Requests</th><th>2xx</th><th>4xx</th><th>5xx</th><th>p50 ms</th><th>Worst-minute p95 ms</th></tr>
+    {% for b in buckets %}
+    <tr><td>{{ b.bucket }}</td><td>{{ b.route }}</td><td>{{ b.count }}</td><td>{{ b.ok }}</td><td>{{ b.err_4xx }}</td><td>{{ b.err_5xx }}</td><td>{{ b.p50_ms if b.p50_ms is not none else "-" }}</td><td>{{ b.p95_ms if b.p95_ms is not none else "-" }}</td></tr>
+    {% else %}<tr><td colspan="8">No traffic recorded.</td></tr>{% endfor %}
+  </table></div>
+</details>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" integrity="sha384-bs/nf9FbdNouRbMiFcrcZfLXYPKiPaGVGplVbv7dLGECccEXDW+S3zjqSKR5ZEaD" crossorigin="anonymous"></script>
 <script>
 const D = {{ chart_data | tojson }};
-if (window.Chart) {
-  const S = D.series;
-  const lines = (metric, suffix) => Object.entries(S.routes).map(([route, v]) => ({label: route + suffix, data: v[metric], spanGaps: true}));
-  const line = (id, datasets) => new Chart(document.getElementById(id), {
-    type: "line", data: {labels: S.labels, datasets}, options: {maintainAspectRatio: false}
-  });
-  line("chart-traffic", lines("count", " requests"));
-  line("chart-errors-time", lines("errors", " errors"));
-  line("chart-latency", [...lines("p50_ms", " p50"), ...lines("p95_ms", " worst-minute p95")]);
-  new Chart(document.getElementById("chart-errors"), {
-    type: "bar",
-    data: {labels: D.errors.map(e => e.code), datasets: [{label: "Count", data: D.errors.map(e => e.count)}]},
-    options: {indexAxis: "y", maintainAspectRatio: false}
-  });
-  for (const field of D.mix_fields) {
-    const m = D.mix[field], keys = Object.keys(m);
-    new Chart(document.getElementById("chart-mix-" + field), {
-      type: "bar",
-      data: {labels: keys, datasets: [
-        {label: "Logged", data: keys.map(k => m[k].logged_share)},
-        {label: "Training", data: keys.map(k => m[k].training_share)}
-      ]},
-      options: {maintainAspectRatio: false}
-    });
+(function () {
+  if (!window.Chart) return;  // the tables below every chart still carry every number
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const A = D.activity;
+  const daily = A.unit === "day";
+  const tickLabel = (iso) => {
+    const d = new Date(iso);
+    return daily ? d.toLocaleDateString(undefined, {month: "short", day: "numeric"})
+                 : d.toLocaleString(undefined, {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
+  };
+
+  // A vertical hairline that follows the hovered position on line charts.
+  const crosshair = {
+    id: "crosshair",
+    afterDatasetsDraw(chart) {
+      const active = chart.tooltip && chart.tooltip.getActiveElements();
+      if (!active || !active.length || chart.config.type !== "line") return;
+      const x = active[0].element.x, {top, bottom} = chart.chartArea, ctx = chart.ctx;
+      ctx.save(); ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke(); ctx.restore();
+    },
+  };
+  // Series names at the end of each line, skipped where two would collide (the legend still names them).
+  const endLabels = {
+    id: "endLabels",
+    afterDatasetsDraw(chart) {
+      if (chart.config.type !== "line") return;
+      const ctx = chart.ctx, used = [];
+      ctx.save(); ctx.font = "12px system-ui, sans-serif"; ctx.fillStyle = css("--ink-2"); ctx.textBaseline = "middle";
+      chart.data.datasets.forEach((ds, i) => {
+        const meta = chart.getDatasetMeta(i);
+        if (meta.hidden) return;
+        let j = ds.data.length - 1;
+        while (j >= 0 && (ds.data[j] === null || ds.data[j] === undefined)) j--;
+        if (j < 0) return;
+        const p = meta.data[j];
+        if (used.some((y) => Math.abs(y - p.y) < 14)) return;
+        used.push(p.y);
+        ctx.fillText(ds.label, chart.chartArea.right + 8, p.y);
+      });
+      ctx.restore();
+    },
+  };
+
+  let charts = [];
+  function lineChart(id, series, yTitle) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    charts.push(new Chart(el, {
+      type: "line",
+      data: {labels: A.labels, datasets: series.map(([label, values, color]) => ({
+        label, data: values, borderColor: color, backgroundColor: color, borderWidth: 2,
+        pointRadius: 0, pointHoverRadius: 4, pointHoverBorderWidth: 2, pointHoverBorderColor: css("--surface"),
+        pointStyle: "line", tension: 0, spanGaps: false, borderCapStyle: "round", borderJoinStyle: "round",
+      }))},
+      options: {
+        maintainAspectRatio: false, animation: false,
+        interaction: {mode: "index", intersect: false},
+        layout: {padding: {right: 110}},
+        scales: {
+          x: {grid: {display: false}, border: {color: css("--axis")},
+              ticks: {autoSkip: true, maxTicksLimit: 7, maxRotation: 0, callback: (v) => tickLabel(A.labels[v])}},
+          y: {beginAtZero: true, grid: {color: css("--grid")}, border: {display: false},
+              title: {display: true, text: yTitle}, ticks: {precision: 0}},
+        },
+        plugins: {
+          legend: {position: "top", align: "start", labels: {usePointStyle: true, pointStyle: "line", boxWidth: 18}},
+          tooltip: {usePointStyle: true, callbacks: {title: (items) => tickLabel(A.labels[items[0].dataIndex])}},
+        },
+      },
+      plugins: [crosshair, endLabels],
+    }));
   }
-}
+
+  // Stacked columns per period; the top segment gets the rounded end, a 2px surface gap separates segments.
+  function columnChart(id, series, yTitle) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    charts.push(new Chart(el, {
+      type: "bar",
+      data: {labels: A.labels, datasets: series.map(([label, values, color], i) => ({
+        label, data: values, backgroundColor: color, maxBarThickness: 24,
+        // Round only the segment that ends the column: no non-zero segment stacked above it.
+        borderRadius: (c) => series.slice(c.datasetIndex + 1).some((sr) => sr[1][c.dataIndex] > 0) ? 0 : {topLeft: 4, topRight: 4},
+        borderSkipped: false, borderColor: css("--surface"),
+        borderWidth: i === 0 ? 0 : {top: 0, left: 0, right: 0, bottom: 2},
+      }))},
+      options: {
+        maintainAspectRatio: false, animation: false,
+        interaction: {mode: "index", intersect: false},
+        scales: {
+          x: {stacked: true, grid: {display: false}, border: {color: css("--axis")},
+              ticks: {autoSkip: true, maxTicksLimit: 7, maxRotation: 0, callback: (v) => tickLabel(A.labels[v])}},
+          y: {stacked: true, beginAtZero: true, grid: {color: css("--grid")}, border: {display: false},
+              title: {display: true, text: yTitle}, ticks: {precision: 0}},
+        },
+        plugins: {
+          legend: {position: "top", align: "start"},
+          tooltip: {callbacks: {title: (items) => tickLabel(A.labels[items[0].dataIndex])}},
+        },
+      },
+    }));
+  }
+
+  function barChart(id, labels, datasets, opts = {}) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    charts.push(new Chart(el, {
+      type: "bar",
+      data: {labels, datasets: datasets.map((d) => ({
+        maxBarThickness: 24, borderRadius: 4, borderSkipped: "start", borderWidth: 0,
+        categoryPercentage: 0.8, barPercentage: 0.9, ...d,
+      }))},
+      options: {
+        indexAxis: "y", maintainAspectRatio: false, animation: false,
+        scales: {
+          x: {beginAtZero: true, grid: {color: css("--grid")}, border: {display: false}, ...(opts.x || {})},
+          y: {grid: {display: false}, border: {color: css("--axis")}},
+        },
+        plugins: {legend: {display: datasets.length > 1, position: "top", align: "start"}, tooltip: opts.tooltip || {}},
+      },
+    }));
+  }
+
+  function render() {
+    charts.forEach((c) => c.destroy()); charts = [];
+    Chart.defaults.font.family = "system-ui, -apple-system, 'Segoe UI', sans-serif";
+    Chart.defaults.color = css("--ink-2");
+    Chart.defaults.borderColor = css("--grid");
+
+    lineChart("chart-usage", [
+      ["Predictions", A.predictions, css("--s1")],
+      ["Searches", A.searches, css("--s2")],
+      ["Form loads", A.form_loads, css("--s3")],
+    ], "Requests");
+    columnChart("chart-problems", [
+      ["Invalid input", A.rejected, css("--s1")],
+      ["Failed", A.failed, css("--s2")],
+    ], "Requests");
+    lineChart("chart-speed", [
+      ["Typical", A.typical_ms, css("--s1")],
+      ["Slowest", A.slowest_ms, css("--s2")],
+    ], "Milliseconds");
+
+    if (D.errors.length) {
+      barChart("chart-errors", D.errors.map((e) => e.text), [{label: "Times", data: D.errors.map((e) => e.count), backgroundColor: css("--s1")}],
+        {x: {ticks: {precision: 0}}, tooltip: {callbacks: {afterLabel: (item) => "Code: " + D.errors[item.dataIndex].code}}});
+    }
+    const pct = (v) => (v * 100).toFixed(1) + "%";
+    for (const field of ["fuel_type", "vehicle_class", "make", "model_year"]) {
+      const m = D.mix[field] || {}, keys = Object.keys(m);
+      if (!keys.length) continue;
+      const label = (k) => field === "fuel_type" && D.fuel_labels[k] ? D.fuel_labels[k] : k;
+      const flagged = (k) => D.mix.drift_flags.includes(field + ":" + k);
+      barChart("chart-mix-" + field, keys.map((k) => label(k) + (flagged(k) ? "  (differs)" : "")), [
+        {label: "Real requests", data: keys.map((k) => m[k].logged_share), backgroundColor: css("--s1")},
+        {label: "Training data", data: keys.map((k) => m[k].training_share), backgroundColor: css("--muted")},
+      ], {x: {ticks: {callback: (v) => Math.round(v * 100) + "%"}},
+          tooltip: {callbacks: {label: (item) => item.dataset.label + ": " + pct(item.raw)}}});
+    }
+  }
+
+  render();
+  // Re-draw with the other palette when the system switches between light and dark.
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+})();
 </script>
 {% endif %}
+</main>
 </body>
 </html>

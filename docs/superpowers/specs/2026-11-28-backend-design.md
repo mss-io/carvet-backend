@@ -428,12 +428,14 @@ If the CT already has dump-based backups, add `carvet` to them instead.
 - **In-memory counters** per route: count, status classes, error codes, latency samples. Served at `/internal/stats` (since the last restart).
 - **Flush:** every 60 s, the previous minute's counters are written as rows to `request_metrics`. If the DB is down, that minute is dropped and counted in the logs.
 - **`/health`:** `{status: "ok", model_version, model_sha256_ok: true, search_rows, db: "ok"|"down"|"disabled", uptime_s}` (`disabled` when `CARVET_DB_URL` is empty). It returns 200 whenever predictions work, and stays 200 while MySQL is down.
-- **`/internal/dashboard`:** one server-rendered HTML page with Chart.js, ranges 24 h / 7 d / 30 d:
-  1. Requests and errors per route over time, plus p50/p95 latency.
-  2. Top `error_codes`, including requested years after 2026.
+- **`/internal/dashboard`:** one server-rendered HTML page with Chart.js, ranges 24 h / 7 d / 30 d, written so a non-technical team member can read it:
+  0. A plain-language summary: one overall status line, headline numbers (predictions, searches, share of invalid input, typical answer time) and four checks with an icon and a word (Good / Check / Problem / Info): service failures (any 5xx is a problem), prediction accuracy (MAE above 0.617 needs a look), cars people ask about (any drift flag), searches with no result. Automatic health checks are counted separately, not as usage.
+  1. Usage over time (predictions, searches, form loads), problems over time (invalid input and failures as stacked columns), and prediction answer time (typical p50 and worst-minute p95), one point per hour (24 h), 6 hours (7 d) or day (30 d), empty periods shown as zero.
+  2. Top `error_codes`, each explained in a sentence (for example "Model year 2027 is outside the years the model knows").
   3. Top search misses (alias candidates).
-  4. Input mix vs training: share of each fuel type, top makes, classes, and year bands in `prediction_log` vs `category_counts`.
-  5. Accuracy: MAE of `fuel_pred` vs official Combined for logged rows with `vehicle_id`, compared with the 0.888 time-check RMSE and 0.617 MAE.
+  4. Input mix vs training: share of each fuel type, top makes, classes, and year bands in `prediction_log` vs `category_counts`, as paired bars, with values that drift by more than 10 points marked.
+  5. Accuracy: MAE of `fuel_pred` vs official Combined for logged rows with `vehicle_id`, shown on a meter against the 0.617 MAE limit, with the 0.888 time-check RMSE in the table.
+  Every chart has a "Show the numbers" table, light and dark themes use a colorblind-checked palette, and a short glossary explains the terms.
 - **`scripts/monitoring_report.sql`:** the same queries as plain SQL, for the ARTI409 write-up and as a backup.
 - **No alerting.** Downtime is only noticed when someone checks. This is an accepted limitation, worth stating in the ARTI409 report as a future improvement (e.g. Uptime Kuma).
 
