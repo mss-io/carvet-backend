@@ -343,7 +343,7 @@ Exact match on all three (case-sensitive, values taken from a `/search` result).
 - Driver: SQLAlchemy 2 Core + PyMySQL (connection pooling, no ORM).
 - All writes happen **after the response is sent** (FastAPI background tasks). DB errors are caught, logged, and counted, and never fail a request. `CARVET_DB_URL` empty means DB disabled (tests, local dev).
 - Migrations: `migrations/NNN_name.sql` files, applied in order by `scripts/migrate.py`, recorded in `schema_migrations`. The script reads an admin connection string from `CARVET_MIGRATE_DB_URL`, which is set only in the shell when running it and never in `.env`.
-- One-time DB setup (create database, `carvet_app` user and grants) is a SQL snippet in `docs/deploy.md`.
+- One-time DB setup (create database, `carvet_app` user and grants) is a SQL snippet in `docs/deploy-proxmox.md`.
 - Assumes MySQL 8.x (JSON column type). Check the CT's version.
 
 ### 9.1 Schema (`migrations/001_init.sql`)
@@ -523,12 +523,23 @@ Dockerfile  compose.yaml  .env.example  .python-version
 .github/workflows/ci.yml
 docs/superpowers/      # specs/ (this design), plans/ (implementation plan)
 docs/monitoring-log.md
-docs/deploy.md         # runbook: VM + Docker, DB setup SQL, migrations, tunnel hostnames,
+docs/deploy-proxmox.md # homelab runbook: VM + Docker, DB setup SQL, migrations, tunnel hostnames,
                        # Access apps, backups, deploy, rollback (also ARTI409 maintenance evidence)
+docs/local-mac.md      # run and test the API on a Mac (section 14.1)
+docs/local-windows.md  # run and test the API on Windows (section 14.1)
+.gitattributes         # models/** binary, so Windows checkouts keep the hashed bytes
 bruno/                 # Bruno collection for manual API testing (section 11.1); bruno/.env is git-ignored
 ```
 
 The root `main.py` scaffold is removed. The README is rewritten (no FastAPI Cloud).
+
+### 14.1 Run guides
+
+Three guides, one per place the API runs. The README links all three.
+
+- `docs/local-mac.md` and `docs/local-windows.md`: run the API natively for development and testing, not Docker. Install Git and uv (on a Mac also `brew install libomp`; on Windows the Microsoft Visual C++ Redistributable if XGBoost cannot load its DLL). `uv sync --locked` installs Python 3.14 from `.python-version` and the locked packages. Then `uv run pytest`, then `uv run uvicorn app.main:app --reload` with `CARVET_ADMIN_HOST=localhost` set in the shell (the settings read environment variables only, no `.env` file). The DB stays disabled (`CARVET_DB_URL` empty), so `/health` shows `db: "disabled"` and the dashboard shows "Database not configured"; a short optional section explains pointing `CARVET_DB_URL` at an existing MySQL and running migrations. Each guide ends with the Bruno `local` run (section 11.1) and a troubleshooting list. Commands are written for that system's shell (zsh on Mac, PowerShell on Windows).
+- `docs/deploy-proxmox.md`: the homelab runbook (Docker on the Ubuntu VM, the existing MySQL CT, cloudflared and Access), previously `docs/deploy.md`.
+- Line endings: Git on Windows converts LF to CRLF by default, which would change the bytes of the hashed CSV files in `models/` and make startup fail closed. `.gitattributes` marks `models/** binary` so every checkout gets the exact committed bytes.
 
 Env vars: `CARVET_ENV` (`dev`|`prod`), `CARVET_MODEL_VERSION` (`v1`), `CARVET_DB_URL`
 (`mysql+pymysql://carvet_app:...@<ct-ip>/carvet`, empty = disabled), `CARVET_ADMIN_HOST`, `CARVET_LOG_LEVEL`.
