@@ -1,3 +1,4 @@
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -8,7 +9,7 @@ from app.config import Settings
 from app.errors import error_response, register_error_handlers
 from app.model_store import load_bundle
 from app.recording import NullRecorder
-from app.routes import predict, search
+from app.routes import health, meta, predict, search
 from app.search import SearchIndex, load_vehicles, validate_vehicle_rows
 
 MAX_BODY_BYTES = 2048
@@ -74,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         card = bundle.card
         rows = load_vehicles(bundle.version_dir / card.vehicles_file, card.vehicles_sha256)  # 6.4 step 7
         validate_vehicle_rows(rows, bundle.allowed)
+        app.state.started_at = time.time()
         app.state.bundle = bundle
         app.state.search = SearchIndex(rows)
         yield
@@ -90,6 +92,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(BodyLimitMiddleware)
     app.include_router(predict.router)
     app.include_router(search.router)
+    app.include_router(meta.router)
+    app.include_router(health.router)
     return app
 
 
