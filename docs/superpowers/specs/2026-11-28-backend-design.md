@@ -473,7 +473,7 @@ A [Bruno](https://www.usebruno.com/) collection in `bruno/` lets the team call e
   - predict: the reference input (5.83 L/100 km, 134 g/km, no warnings), the `N` low-data and `E` note warnings, and 422 cases (`"toyota"` with hint `Toyota`, year 2027, an extra field, `"cylinders": true`, a `NaN` value);
   - search and vehicles: `toyta rav4` (Toyota RAV4 in the top 3), a gibberish query (empty list), a `year` filter, then `/vehicles` for the picked name and a `/predict` with its `vehicle_id`, chained through Bruno variables;
   - internal: `/internal/stats` and `/internal/dashboard` with the admin Host (404 without it).
-- **Smoke test:** `bru run --env local` (or `homelab` / `tunnel`) runs the whole collection and reports each test. `docs/deploy.md` uses the `tunnel` run as the last step of the first deploy.
+- **Smoke test:** `bru run --env local` (or `homelab` / `tunnel`) runs the whole collection and reports each test. `docs/deploy-proxmox.md` uses the `tunnel` run as the last step of the first deploy.
 
 ## 12. Security
 

@@ -13,7 +13,7 @@ Plan: [docs/superpowers/plans/2026-11-28-backend-v1.md](docs/superpowers/plans/2
 
 ## macOS note
 
-XGBoost needs OpenMP. Run `brew install libomp`, or the tests fail to import xgboost. Linux and the Docker image need nothing extra (the image installs libgomp1).
+XGBoost needs OpenMP on a Mac: run `brew install libomp`. The full steps are in [docs/local-mac.md](docs/local-mac.md).
 
 ## Manual API testing with Bruno
 
@@ -37,6 +37,8 @@ npx @usebruno/cli@4.4.0 run -r --env local
 
 The access headers are added by a pre-request script in `bruno/collection.bru`, only when both variables are set, so `local` and `homelab` send nothing extra. In the search folder, run the requests in order: the search result is saved in Bruno variables and reused by the `/vehicles` and `/predict` requests after it.
 
-## Deploy
+## Run and deploy
 
-Container, database, Cloudflare and backup steps are in [docs/deploy.md](docs/deploy.md).
+- Mac: [docs/local-mac.md](docs/local-mac.md)
+- Windows: [docs/local-windows.md](docs/local-windows.md)
+- Proxmox homelab (Docker, database, Cloudflare, backups): [docs/deploy-proxmox.md](docs/deploy-proxmox.md)
