@@ -420,7 +420,7 @@ If the CT already has dump-based backups, add `carvet` to them instead.
 - **Logs:** one JSON line per request to stdout: `ts, request_id, route, status, latency_ms, model_version`. `request_id` is the `cf-ray` header if present, otherwise a generated UUID. Docker log rotation is set in compose (`max-size: 10m`, `max-file: 5`).
 - **In-memory counters** per route: count, status classes, error codes, latency samples. Served at `/internal/stats` (since the last restart).
 - **Flush:** every 60 s, the previous minute's counters are written as rows to `request_metrics`. If the DB is down, that minute is dropped and counted in the logs.
-- **`/health`:** `{status: "ok", model_version, model_sha256_ok: true, search_rows, db: "ok"|"down", uptime_s}`. It returns 200 whenever predictions work, and stays 200 while MySQL is down.
+- **`/health`:** `{status: "ok", model_version, model_sha256_ok: true, search_rows, db: "ok"|"down"|"disabled", uptime_s}` (`disabled` when `CARVET_DB_URL` is empty). It returns 200 whenever predictions work, and stays 200 while MySQL is down.
 - **`/internal/dashboard`:** one server-rendered HTML page with Chart.js, ranges 24 h / 7 d / 30 d:
   1. Requests and errors per route over time, plus p50/p95 latency.
   2. Top `error_codes`, including requested years after 2026.
@@ -588,4 +588,577 @@ which only reaches the backend as a reviewed PR (and becomes a new version if it
 - Exact versions of the non-ML dependencies (latest stable at implementation, then locked).
 - Whether Chart.js is vendored or loaded from a CDN on the internal dashboard.
 - The dedup tie-break rule for the vehicles CSV (it must be stable and documented in the notebook).
-- The order of implementation and how it's split into PRs.
+
+---
+
+# Part 2: Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Build the Carvet FastAPI backend described in Part 1, plus the notebook export guide that produces its model files.
+
+**Architecture:** One FastAPI app (single uvicorn process) that loads a hash-verified model bundle and a vehicles CSV at startup, serves predict/search/meta, writes logs and per-minute metrics to MySQL in background tasks, and serves a host-gated internal dashboard. Tasks T3 to T9 are tested against a small **fake model bundle** built in the tests, so backend work does not wait for the notebook. T10 adds the real `models/v1/` after gate G1.
+
+**Tech Stack:** Python 3.14, uv, FastAPI, Pydantic v2, pydantic-settings, scikit-learn 1.9.1, XGBoost 3.4.1, pandas 3.1.1, numpy 2.5.5, scipy 1.18.1, joblib 1.6.0, rapidfuzz, SQLAlchemy 2 Core + PyMySQL, Jinja2, Chart.js, pytest, httpx, Docker Compose, GitHub Actions.
+
+**Spec:** Part 1 of this document (sections 1 to 16). Every task cites the sections it implements.
+
+## Task table: who implements and who reviews
+
+| Task | What | Repo | Depends on | Implementer model | Reviewer model | Why these models |
+|---|---|---|---|---|---|---|
+| T1 | Notebook export guide `005-backend-export-guide.md` | notebook | none | **Opus 5.5** | **Sonnet 5.5** | Must run the notebook, get the equivalence logic right, and write teaching prose in the house style. Review is a format and number check |
+| T2 | Scaffold, pinned deps, config, CI | backend | none | **Sonnet 5.5** | **Haiku 5.5** | Dependency resolution on 3.14 needs care. Review is a checklist |
+| T3 | Model store: card, hashes, versions, load, `n_jobs`, allowed values, fake bundle fixture | backend | T2 | **Opus 5.5** | **Opus 5.5** | Security-critical (pickle loading, fail-closed). A missed check here is the worst bug in the system |
+| T4 | Validation, `/predict`, error format, body limit, recorder interface | backend | T3 | **Sonnet 5.5** | **Opus 5.5** | Constraint 2 lives here. The reviewer must hunt for inputs that slip through |
+| T5 | Search, `/search`, `/vehicles`, `vehicle_id` matching, CSV row validation | backend | T4 | **Opus 5.5** | **Sonnet 5.5** | Getting typo matching to pass the tests without false positives takes judgment. Review checks the tests and limits |
+| T6 | `/meta`, `/health` | backend | T5 | **Haiku 5.5** | **Sonnet 5.5** | Small, fully specified shapes |
+| T7 | DB recorder, schema, migrations, retention | backend | T4 | **Sonnet 5.5** | **Sonnet 5.5** | Standard SQLAlchemy work. Review checks SQL/metadata consistency and failure isolation |
+| T8 | Metrics, JSON logs, `/internal/stats`, host gate, minute flush | backend | T6, T7 | **Sonnet 5.5** | **Sonnet 5.5** | Middleware and background-loop work with clear tests |
+| T9 | Dashboard page, monitoring SQL, monitoring log | backend | T8 | **Sonnet 5.5** | **Haiku 5.5** | Queries and one HTML page. Low risk |
+| G1 | **Human gate:** team applies T1 guide, runs notebook, commits outputs and files | notebook | T1 | team | n/a | Part 1 section 15: the team's run is the source of truth |
+| T10 | Real `models/v1/` and real-model tests | backend | T9, G1 | **Sonnet 5.5** | **Opus 5.5** | Copying is easy. The review must confirm the files match the notebook commit and constraint 4 |
+| T11 | Dockerfile, compose, `.env.example`, `deploy.md`, backup script, README | backend | T10 | **Sonnet 5.5** | **Opus 5.5** | Container hardening and the runbook are security and ARTI409 evidence |
+| G2 | **Human gate:** homelab and Cloudflare setup with `docs/deploy.md` | infra | T11 | you | n/a | Needs your accounts and machines |
+| Final | Whole-branch review | backend | T11 | n/a | **Opus 5.5** | One last pass across task boundaries |
+
+The frontend changes (Part 1 section 15) are **not** in this plan. They need their own plan in the frontend repo once T6 is merged, because they depend on the final API shapes.
+
+Branches: T1 on `docs/backend-export-guide` in the notebook repo (its own PR). T2 to T11 on `feat/backend-v1` in this repo, branched from `docs/backend-design`, one commit per task, one PR at the end.
+
+## Global Constraints
+
+- Python `>=3.14,<3.15`, with `.python-version` = `3.14`.
+- Exact pins: `scikit-learn==1.9.1`, `xgboost==3.4.1`, `pandas==3.1.1`, `numpy==2.5.5`, `scipy==1.18.1`, `joblib==1.6.0`. These change only with a new model version.
+- Never `joblib.load` a file before its SHA-256 matches the card. Never load a model path that comes from a request.
+- XGBoost `n_jobs=1` after loading.
+- `/predict` accepts only exact categories and in-range numbers, with no fuzzy matching. Every error uses `{"detail": [{"loc", "msg", "type", "ctx"?}]}`.
+- No IP addresses, user agents, `CF-*` headers (except `cf-ray` as request id), cookies or request bodies in logs or tables.
+- DB failures never fail a request. `CARVET_DB_URL=""` disables the DB.
+- Env vars use the `CARVET_` prefix: `CARVET_ENV`, `CARVET_MODEL_VERSION`, `CARVET_MODELS_DIR`, `CARVET_DB_URL`, `CARVET_ADMIN_HOST`, `CARVET_LOG_LEVEL`. `CARVET_MIGRATE_DB_URL` is read only by `scripts/migrate.py`.
+- Run tests with `uv run pytest`. Every task ends with the full suite green.
+- No em dashes in new prose (house style of the notebook guides).
+
+## Review Focus
+
+Inputs the spec implies but doesn't spell out, most likely to bite first. Each one has a test in the owning task:
+
+1. **`NaN` / `Infinity` in the JSON body** (Python's JSON parser accepts them): `/predict` must return 422, not a prediction. The test is in T4 (`allow_inf_nan=False`).
+2. **Leading or trailing whitespace in a category** (`" Toyota"`): must return 422 `unknown_category` with hint `Toyota`, never a silent trim. The test is in T4.
+3. **JSON booleans for int fields** (`"cylinders": true`, which Python treats as an int): must return 422 `int_type`. The test is in T4.
+4. **A search query that normalizes to nothing or to non-ASCII** (`"--"`, `"Citroën"`): must return 200 with an empty list (or matches), never a 500. The test is in T5.
+5. **A stale or forged `vehicle_id`** (unknown id, or inputs edited after the pick): the prediction still returns 200, and the logged `vehicle_id` is `None`. The test is in T5.
+
+## Shared interfaces (defined once, used everywhere)
+
+```python
+# app/config.py (T2)
+class Settings(BaseSettings):            # env_prefix="CARVET_"
+    env: Literal["dev", "prod"] = "dev"
+    model_version: str = "v1"
+    models_dir: Path = Path("models")
+    db_url: str = ""
+    admin_host: str = ""
+    log_level: str = "INFO"
+
+# app/main.py (T2, grown by later tasks)
+def create_app(settings: Settings | None = None) -> FastAPI
+app = create_app()
+
+# app/state set in the lifespan:
+#   app.state.settings: Settings, app.state.bundle: ModelBundle (T3), app.state.search: SearchIndex (T5),
+#   app.state.recorder: Recorder (T4 default NullRecorder, T7 real), app.state.metrics: Metrics (T8),
+#   app.state.started_at: float
+```
+
+API field names to dataset columns, `FIELD_TO_COLUMN` in `app/model_store.py` (T3):
+`model_year→"Model year"`, `make→"Make"`, `vehicle_class→"Vehicle class"`, `engine_size_l→"Engine size (L)"`, `cylinders→"Cylinders"`, `transmission→"Transmission"`, `fuel_type→"Fuel type"`. `CATEGORY_FIELDS = ("make","vehicle_class","transmission","fuel_type")`, `NUMERIC_FIELDS = ("model_year","engine_size_l","cylinders")`.
+
+---
+
+### Task T1: Notebook export guide (notebook repo)
+
+Implements Part 1 section 15 (Notebook), 6.2, 6.3.
+
+**Files:**
+- Create: `03-carvet-notebook/docs/005-backend-export-guide.md`
+- Modify: `03-carvet-notebook/.gitignore` (add `carvet_fuel_model.DATA440.joblib`)
+- Scratch only, never committed: a copy of `CarVet.ipynb` with the guide applied, in the session scratchpad
+
+**Interfaces:**
+- Produces, for G1 and T10: the files `carvet_fuel_model.joblib`, `carvet_fuel_v1.json`, `carvet_vehicles_v1.csv`, `golden_v1.csv`, with the exact column names and card keys of Part 1 sections 6.2 and 6.3. Golden CSV columns: the 7 dataset input columns + `prediction`.
+
+- [ ] **Step 1: Set up the locked environment.** In the notebook repo: `uv sync`. Then check `uv run python -c "import sklearn, xgboost, pandas, numpy; print(sklearn.__version__, xgboost.__version__, pandas.__version__, numpy.__version__)"`. Expected: `1.9.1 3.4.1 3.1.1 2.5.5`.
+- [ ] **Step 2: Draft the guide** following `docs/002-...` and `docs/004-...`: the intro, "About the numbers" (local `uv` run required, not Colab), the decisions table, the run time, "Update existing cells first" (TOC, a new backup cell before 9.2, moving Download to the end of Step 9 with all files, Step 10 summary rows), the new Step 9 sub-sections (equivalence check, vehicles CSV, golden CSV, model card, hashes last), "Done when", and "Backend links".
+  Pinned choices: golden = `X_test.sample(n=200, random_state=RANDOM_STATE)`. The vehicles dedup key = the 7 inputs + `Model`, with `keep="first"` after a stable sort on `["Model year","Make","Model","Vehicle class","Engine size (L)","Cylinders","Transmission","Fuel type"]` (`kind="mergesort"`), and `vehicle_id` = row number starting at 1 after the sort. `category_counts` come from `X` (25,822 rows). The equivalence check uses `np.allclose(old.predict(X), final_model.predict(X))`.
+- [ ] **Step 3: Apply the guide to a scratch copy and run it end to end:** `uv run jupyter nbconvert --to notebook --execute <scratch>/CarVet.ipynb --output <scratch>/CarVet.run.ipynb`. Expected: no errors, the equivalence check prints `True`, and the reference prints `5.83` and `134`.
+- [ ] **Step 4: Copy every number from the scratch run into the guide's Observation cells.** Check that the card has every key from Part 1 section 6.2 (`python -c "import json; ..."` against the list) and that the vehicles CSV has the section 6.3 columns.
+- [ ] **Step 5: Confirm nothing from the scratch run leaks into the repo.** Expected: `git status` shows only the guide and `.gitignore`. The real `carvet_fuel_model.joblib` is unchanged (`shasum -a 256` gives `f18867f9…9d65`).
+- [ ] **Step 6: Commit** on `docs/backend-export-guide`: `git commit -m "docs: add backend export guide (005)"`.
+
+---
+
+### Task T2: Scaffold, pinned dependencies, config, CI
+
+Implements Part 1 sections 7.1 (docs toggle), 12 (dependency policy), 14.
+
+**Files:**
+- Delete: `main.py`
+- Modify: `pyproject.toml`, `uv.lock`, `README.md` (short: what this is, `uv sync`, `uv run pytest`, `uv run fastapi dev app/main.py`, link to the design doc, no FastAPI Cloud)
+- Create: `.python-version`, `app/__init__.py`, `app/config.py`, `app/main.py`, `tests/__init__.py`, `tests/test_app_config.py`, `.github/workflows/ci.yml`
+
+**Interfaces:**
+- Produces: `Settings`, `create_app(settings)` (see Shared interfaces). In `prod`, `docs_url=None, redoc_url=None, openapi_url=None`.
+
+- [ ] **Step 1: Set the dependencies.** `requires-python = ">=3.14,<3.15"`. `uv remove fastapi` (the `[standard]` extra), then `uv add fastapi uvicorn pydantic-settings rapidfuzz sqlalchemy pymysql jinja2 "scikit-learn==1.9.1" "xgboost==3.4.1" "pandas==3.1.1" "numpy==2.5.5" "scipy==1.18.1" "joblib==1.6.0"` and `uv add --dev pytest httpx`. Expected: `uv tree | grep -E "sentry|opentelemetry|fastapi-cloud"` prints nothing.
+- [ ] **Step 2: Write the failing tests** in `tests/test_app_config.py`:
+
+```python
+def test_docs_enabled_in_dev():
+    c = TestClient(create_app(Settings(env="dev")))
+    assert c.get("/openapi.json").status_code == 200
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_docs_disabled_in_prod(path):
+    c = TestClient(create_app(Settings(env="prod")))
+    assert c.get(path).status_code == 404
+
+def test_settings_from_env(monkeypatch):
+    monkeypatch.setenv("CARVET_MODEL_VERSION", "v2")
+    monkeypatch.setenv("CARVET_ENV", "prod")
+    s = Settings()
+    assert (s.model_version, s.env) == ("v2", "prod")
+```
+(Use `TestClient` without `with`, so no lifespan runs.)
+- [ ] **Step 3: Run** `uv run pytest tests/test_app_config.py -v`. Expected: FAIL (`ModuleNotFoundError: app.config`).
+- [ ] **Step 4: Implement** `Settings` and `create_app` in `app/config.py` and `app/main.py`.
+- [ ] **Step 5: Run** `uv run pytest -v`. Expected: 5 passed.
+- [ ] **Step 6: Add the CI workflow**: on push and pull_request, ubuntu-latest, `astral-sh/setup-uv` (pinned to a tag), `uv python install 3.14`, `uv sync --locked`, `uv run pytest`.
+- [ ] **Step 7: Commit:** `git commit -m "chore: scaffold app, pin dependencies, add CI"`.
+
+---
+
+### Task T3: Model store and fake bundle
+
+Implements Part 1 sections 6.1, 6.2, 6.4 steps 1 to 6, constraints 1 and 3.
+
+**Files:**
+- Create: `app/model_store.py`, `tests/fake_models.py`, `tests/conftest.py`, `tests/test_model_store.py`
+- Modify: `app/main.py` (lifespan loads the bundle)
+
+**Interfaces:**
+- Produces:
+  - `class ModelIntegrityError(RuntimeError)`
+  - `class ModelCard(BaseModel)`: every key in Part 1 section 6.2 (nested models for `metrics`, `reference`, `notes`, `equivalence_check`). `extra="forbid"`.
+  - `def sha256_file(path: Path) -> str` (reads in 1 MiB chunks)
+  - `def load_card(models_dir: Path, version: str) -> ModelCard`
+  - `def check_versions(card: ModelCard) -> None` (compares Python `major.minor` and `importlib.metadata.version()` of each library)
+  - `@dataclass(frozen=True) class AllowedValues: categories: dict[str, tuple[str, ...]]; numeric: dict[str, tuple[float, float]]`, keyed by API field name
+  - `@dataclass class ModelBundle: card: ModelCard; pipeline: Pipeline; allowed: AllowedValues; version_dir: Path`, with methods `predict_fuel(self, inputs: Mapping[str, object]) -> float` (unrounded; builds a one-row DataFrame in `card.features` order via `FIELD_TO_COLUMN`) and `co2_for(self, fuel: float, fuel_type: str) -> float` (unrounded)
+  - `def load_bundle(models_dir: Path, version: str) -> ModelBundle`: Part 1 section 6.4 steps 1 to 6, in that order, raising `ModelIntegrityError` with a message naming what failed
+  - `tests/fake_models.py`: `def build_fake_models(root: Path, version: str = "v1", *, low_data_threshold: int = 5) -> Path`. Writes `root/<version>/` with the 4 files and a correct card. Returns `root`.
+  - `tests/conftest.py`: fixtures `fake_models_dir` (a fresh copy per test), `settings` (`Settings(models_dir=fake_models_dir, db_url="")`), `client` (`with TestClient(create_app(settings))`)
+
+`build_fake_models` builds deterministic synthetic data (no randomness without a seed, `rng = np.random.default_rng(0)`):
+- make/model pairs: `("Toyota","RAV4 AWD")`, `("Toyota","RAV4 Hybrid AWD")` (years 2016 to 2026 only), `("Hyundai","Tucson")`, `("Ford","F-150")`, `("Honda","CR-V")`, `("Chevrolet","Silverado")`, `("Volkswagen","Golf")`, `("Hummer","H3")` (exactly 3 rows)
+- years 1995 to 2026. Classes `"Sport utility vehicle: Small"`, `"Pickup truck: Standard"`, `"Compact"`. Transmissions `"AV"`, `"AV8"`, `"A6"`, `"M6"`. Fuels `X`, `Z`, `D`, `E`, and `N` (exactly 2 rows). Engine 1.4 to 6.2, cylinders in {4, 6, 8}.
+- target = `2 + 1.1*engine + 0.1*cylinders + (fuel=="E")*2 - (year-1995)*0.03`
+- the same `Pipeline([("preprocess", ColumnTransformer([("num", MinMaxScaler(), num), ("cat", OneHotEncoder(handle_unknown="ignore"), cat)])), ("model", XGBRegressor(n_estimators=20, n_jobs=4, random_state=0))])`. Note `n_jobs=4`, so the reset is observable.
+- card: real installed library versions, and `metrics`, CO2 factors, fuel labels and E note copied from Part 1 section 6.2, `category_counts` from the training frame, `reference` = the Toyota reference input with its fake prediction rounded, golden = 20 rows. The vehicles CSV uses the training rows plus `Model`, `vehicle_id`, and official values = target and target × factor.
+
+- [ ] **Step 1: Write the failing tests** in `tests/test_model_store.py`:
+
+```python
+def test_load_bundle_ok(fake_models_dir):
+    b = load_bundle(fake_models_dir, "v1")
+    assert b.card.version == "v1"
+    assert b.pipeline.named_steps["model"].get_params()["n_jobs"] == 1
+    assert "Toyota" in b.allowed.categories["make"]
+    assert b.allowed.numeric["model_year"] == (1995.0, 2026.0)
+
+def test_hash_checked_before_load(fake_models_dir, monkeypatch):
+    p = fake_models_dir / "v1" / "carvet_fuel_v1.joblib"
+    data = bytearray(p.read_bytes()); data[100] ^= 0xFF; p.write_bytes(data)
+    monkeypatch.setattr("joblib.load", lambda *a, **k: pytest.fail("loaded before hash check"))
+    with pytest.raises(ModelIntegrityError, match="sha256"):
+        load_bundle(fake_models_dir, "v1")
+
+@pytest.mark.parametrize("fname", ["carvet_vehicles_v1.csv", "golden_v1.csv"])
+def test_tampered_data_file_refused(fake_models_dir, fname): ...   # append a byte, expect ModelIntegrityError("sha256")
+
+def test_wrong_library_version_refused(fake_models_dir):           # rewrite card libraries.xgboost = "0.0.0"
+    ...; with pytest.raises(ModelIntegrityError, match="xgboost"): load_bundle(fake_models_dir, "v1")
+
+def test_reference_mismatch_refused(fake_models_dir): ...          # card reference.fuel_l_100km = 99.0 -> ModelIntegrityError("reference")
+def test_unknown_version_refused(fake_models_dir): ...             # load_bundle(dir, "v9") -> ModelIntegrityError
+def test_predict_fuel_unrounded(fake_models_dir): ...              # equals pipeline.predict(df)[0] exactly
+def test_app_refuses_to_start_on_tampered_model(settings): ...    # with pytest.raises(ModelIntegrityError): with TestClient(create_app(settings)): pass
+```
+- [ ] **Step 2: Run** `uv run pytest tests/test_model_store.py -v`. Expected: FAIL (import error).
+- [ ] **Step 3: Implement** `tests/fake_models.py` and `tests/conftest.py`, then `app/model_store.py`. Wire `load_bundle(settings.models_dir, settings.model_version)` into the `create_app` lifespan as `app.state.bundle`.
+- [ ] **Step 4: Run** `uv run pytest -v`. Expected: all pass.
+- [ ] **Step 5: Commit:** `git commit -m "feat: hash-verified model store with fail-closed startup"`.
+
+---
+
+### Task T4: Validation, `/predict`, errors, body limit, recorder interface
+
+Implements Part 1 sections 7.2, 7.3, 7.4, 9 ("writes after response"), constraint 2.
+
+**Files:**
+- Create: `app/validation.py`, `app/errors.py`, `app/recording.py`, `app/routes/__init__.py`, `app/routes/predict.py`, `tests/test_predict.py`
+- Modify: `app/main.py` (handlers, body-limit middleware, router, `app.state.recorder = NullRecorder()`)
+
+**Interfaces:**
+- Consumes: `ModelBundle`, `AllowedValues`, `ModelCard` (T3).
+- Produces:
+  - `class PredictRequest(BaseModel)` with `model_config = ConfigDict(extra="forbid", allow_inf_nan=False)`. Fields: `model_year: StrictInt`, `make: StrictStr`, `vehicle_class: StrictStr`, `engine_size_l: float` (int accepted, `"2.5"` rejected via `Strict()`), `cylinders: StrictInt`, `transmission: StrictStr`, `fuel_type: StrictStr`, `vehicle_id: StrictInt | None = None`
+  - `@dataclass class FieldError: field: str; type: str; msg: str; ctx: dict | None = None`, with a `code` property → `"model_year:out_of_range:2027"` for out-of-range years, otherwise `f"{field}:{type}"`
+  - `class InputRejected(Exception): errors: list[FieldError]`
+  - `@dataclass class InputWarning: field: str; code: Literal["low_data","note"]; msg: str`
+  - `def check_inputs(req: PredictRequest, allowed: AllowedValues) -> list[FieldError]`. The hint is the single allowed value equal to `value.strip().casefold()` under casefold. Message: `f"Unknown {label} '{value}'. Did you mean '{hint}'?"`, where label = field name with `_` → space.
+  - `def warnings_for(req: PredictRequest, card: ModelCard) -> list[InputWarning]`. low_data message: `f"Only {n} training vehicles with {label} '{value}'."`
+  - `app/errors.py`: `def error_response(status: int, errors: list[dict]) -> JSONResponse`, plus handlers that put `RequestValidationError`, `InputRejected`, `HTTPException` (404 → `not_found`) and 413 (`too_large`) into the one list shape. They also set `request.state.error_codes: list[str]` for T8.
+  - `app/recording.py`: `@dataclass class PredictionRecord` (all `prediction_log` columns except `id`), `class Recorder(Protocol)` with `record_prediction(rec) -> None`, `record_search_miss(query: str, best_score: float | None) -> None`, `write_metrics(rows: list) -> None`, `purge_older_than(days: int) -> int`, and `status -> Literal["ok","down","disabled"]`. Also `class NullRecorder` (no-ops, status `"disabled"`).
+  - `POST /predict` → `{"fuel_l_100km", "co2_g_km", "model_version", "warnings"}`, and `background_tasks.add_task(recorder.record_prediction, rec)` with `vehicle_id=None` (T5 fills it in).
+  - Body-limit middleware: 413 when `Content-Length > 2048`, or when the streamed body goes past 2048 bytes.
+
+- [ ] **Step 1: Write the failing tests** in `tests/test_predict.py` (`valid` = the card's reference input as a dict):
+
+```python
+def test_predict_ok(client, bundle, valid):
+    r = client.post("/predict", json=valid); assert r.status_code == 200
+    raw = bundle.predict_fuel(valid)
+    assert r.json() == {"fuel_l_100km": round(raw, 2), "co2_g_km": round(raw * 23.02),
+                        "model_version": "v1", "warnings": []}
+
+@pytest.mark.parametrize("field,value,etype,hint", [
+    ("make", "toyota", "unknown_category", "Toyota"),
+    ("make", " Toyota", "unknown_category", "Toyota"),          # Review Focus 2
+    ("make", "Tesla", "unknown_category", None),
+    ("fuel_type", "Q", "unknown_category", None),
+    ("model_year", 2027, "out_of_range", None),
+    ("model_year", 1994, "out_of_range", None),
+    ("model_year", "2026", "int_type", None),
+    ("cylinders", 7.5, "int_type", None),
+    ("cylinders", True, "int_type", None),                       # Review Focus 3
+    ("engine_size_l", 99.0, "out_of_range", None),
+])
+def test_predict_rejects(client, valid, field, value, etype, hint):
+    r = client.post("/predict", json={**valid, field: value})
+    assert r.status_code == 422
+    d = r.json()["detail"][0]
+    assert d["loc"] == ["body", field] and d["type"] == etype
+    if hint: assert d["ctx"]["hint"] == hint and f"Did you mean '{hint}'?" in d["msg"]
+
+def test_extra_field_rejected(client, valid): ...      # {"color": "red"} -> 422, type "extra_forbidden"
+def test_nan_rejected(client, valid): ...              # raw body with NaN for engine_size_l -> 422 (Review Focus 1)
+def test_body_too_large(client, valid): ...            # 3000-byte body -> 413, detail[0]["type"] == "too_large"
+def test_unknown_route_shape(client): ...              # GET /nope -> 404, detail[0]["type"] == "not_found"
+
+@pytest.mark.parametrize("change,expected", [
+    ({"fuel_type": "N"}, [("fuel_type", "low_data")]),
+    ({"make": "Hummer"}, [("make", "low_data")]),
+    ({"fuel_type": "E"}, [("fuel_type", "note")]),
+    ({}, []),
+])
+def test_warnings(client, valid, change, expected): ...   # [(w["field"], w["code"]) for w in warnings] == expected
+
+def test_prediction_recorded_after_response(client, valid, capture_recorder): ...
+    # record.fuel_pred == unrounded, record.warning_codes is None, record.latency_ms > 0, record.vehicle_id is None
+```
+(Add fixtures `bundle`, `valid` and `capture_recorder` to `conftest.py`. `capture_recorder` swaps `app.state.recorder` for a list-backed fake.)
+- [ ] **Step 2: Run** `uv run pytest tests/test_predict.py -v`. Expected: FAIL.
+- [ ] **Step 3: Implement** the modules listed under Interfaces.
+- [ ] **Step 4: Run** `uv run pytest -v`. Expected: all pass.
+- [ ] **Step 5: Commit:** `git commit -m "feat: strict input validation and /predict"`.
+
+---
+
+### Task T5: Search, `/search`, `/vehicles`, vehicle matching
+
+Implements Part 1 sections 6.3, 6.4 step 7, 7.6, 7.7, 8.
+
+**Files:**
+- Create: `app/search.py`, `app/search_aliases.py`, `app/routes/search.py`, `tests/test_search.py`
+- Modify: `app/main.py` (lifespan: load the vehicles CSV, validate every row, build the index), `app/routes/predict.py` (set `vehicle_id`)
+
+**Interfaces:**
+- Consumes: `check_inputs`, `PredictRequest` (T4), `ModelBundle` (T3), `Recorder.record_search_miss` (T4).
+- Produces:
+  - `@dataclass(frozen=True) class VehicleRow`: `vehicle_id: int`, `model: str`, the 7 API fields, `official_fuel: float`, `official_co2: float`. Method `inputs() -> dict` returns the 7 fields.
+  - `def load_vehicles(path: Path) -> list[VehicleRow]`
+  - `def validate_vehicle_rows(rows: list[VehicleRow], allowed: AllowedValues) -> None`. Raises `ModelIntegrityError(f"vehicle row {id}: ...")`.
+  - `def normalize(text: str) -> str` and `def compact(text: str) -> str`. `ALIASES: dict[str, str]` and `def apply_aliases(normalized: str) -> str`, which replaces whole tokens.
+  - `MIN_SCORE = 70.0`, `MAX_LIMIT = 10`
+  - `@dataclass class NameHit: make: str; model: str; score: float; years: list[int]`
+  - `class SearchIndex(rows)` with `.rows`, `search(q, year=None, make=None, limit=10) -> tuple[list[NameHit], float | None]` (hits, best score seen even if below the threshold), `variants(make, model, year) -> list[VehicleRow] | None` (`None` = unknown name), and `get(vehicle_id) -> VehicleRow | None`
+  - `GET /search` (`q` 2 to 50 characters after `strip()`, else 422 `query_length`; `limit` 1 to 10) and `GET /vehicles` (unknown name → 404 `not_found`). A search with no hits schedules `record_search_miss(normalize(apply_aliases(q)), best)`.
+
+- [ ] **Step 1: Write the failing tests** in `tests/test_search.py`:
+
+```python
+@pytest.mark.parametrize("raw,norm,comp", [
+    ("Ford F-150", "ford f150", "fordf150"), ("CR-V", "crv", "crv"),
+    ("  Rav 4 ", "rav 4", "rav4"), ("Citroën", "citroen", "citroen")])
+def test_normalize(raw, norm, comp): assert normalize(raw) == norm and compact(raw) == comp
+
+@pytest.mark.parametrize("q,out", [("chevy silverado", "chevrolet silverado"), ("vw golf", "volkswagen golf")])
+def test_aliases(q, out): assert apply_aliases(q) == out
+
+@pytest.mark.parametrize("q,make,model", [
+    ("toyta rav4", "Toyota", "RAV4 AWD"), ("hundai", "Hyundai", "Tucson"), ("f150", "Ford", "F-150"),
+    ("crv", "Honda", "CR-V"), ("chevy silverado", "Chevrolet", "Silverado"), ("vw golf", "Volkswagen", "Golf")])
+def test_typo_search(client, q, make, model):
+    res = client.get("/search", params={"q": q}).json()["results"]
+    assert (make, model) in [(h["make"], h["model"]) for h in res[:3]]
+    assert all(h["score"] >= 70 for h in res) and res == sorted(res, key=lambda h: -h["score"])
+
+@pytest.mark.parametrize("q", ["qxzvbn", "--", "Citroën"])          # Review Focus 4
+def test_no_match_is_empty_200(client, q): ...                       # 200, results == []
+@pytest.mark.parametrize("q", ["a", "  a  ", "x" * 51])
+def test_query_length(client, q): ...                                # 422, type "query_length"
+def test_limit_bounds(client): ...                                   # limit=11 -> 422, limit=1 -> len <= 1
+def test_year_filter(client): ...                                    # q="rav4", year=2005 -> no "RAV4 Hybrid AWD"
+def test_miss_recorded(client, capture_recorder): ...                # q="qxzvbn" -> one miss ("qxzvbn", float or None)
+def test_vehicles_exact(client): ...                                 # every returned row passes check_inputs; has "official"
+def test_vehicles_unknown_name_404(client): ...
+def test_vehicles_known_name_no_rows_for_year(client): ...           # "RAV4 Hybrid AWD", 2000 -> 200, []
+def test_vehicle_id_kept_when_inputs_match(client, capture_recorder): ...
+@pytest.mark.parametrize("case", ["edited_engine", "unknown_id"])    # Review Focus 5
+def test_vehicle_id_dropped(client, capture_recorder, case): ...     # 200, record.vehicle_id is None
+def test_startup_refuses_invalid_vehicle_row(fake_models_dir): ...   # add a "Tesla" row, re-hash in card -> ModelIntegrityError("vehicle row")
+```
+- [ ] **Step 2: Run** `uv run pytest tests/test_search.py -v`. Expected: FAIL.
+- [ ] **Step 3: Implement** the modules. The approach for `search`: score each index entry with `rapidfuzz` against `make model`, `model`, and their compact forms, and keep the best score. The scorer is the implementer's choice (Part 1 section 16). Ties are broken by latest year.
+- [ ] **Step 4: Run** `uv run pytest -v`. Expected: all pass.
+- [ ] **Step 5: Commit:** `git commit -m "feat: typo-tolerant search and vehicle lookup"`.
+
+---
+
+### Task T6: `/meta` and `/health`
+
+Implements Part 1 sections 7.5 and 10 (`/health`).
+
+**Files:**
+- Create: `app/routes/meta.py`, `app/routes/health.py`, `tests/test_meta_health.py`
+
+**Interfaces:**
+- Consumes: `ModelBundle`, `SearchIndex.rows`, `Recorder.status`.
+- Produces: `GET /meta` in exactly the section 7.5 shape. `values` are the encoder categories in encoder order. `low_data` lists the values with `category_counts < low_data_threshold`. `accuracy.summary = f"Typical error {test.rmse:.2f} L/100 km; about {time_check.rmse:.2f} for a vehicle unlike anything in the data."`. `GET /health` → `{"status": "ok", "model_version", "model_sha256_ok": True, "search_rows": int, "db": recorder.status, "uptime_s": int}`.
+
+- [ ] **Step 1: Write the failing tests:**
+
+```python
+def test_meta(client, bundle):
+    m = client.get("/meta").json()
+    assert m["model_version"] == "v1"
+    assert m["fields"]["model_year"] == {"type": "int", "min": 1995, "max": 2026}
+    assert m["fields"]["make"]["values"] == list(bundle.allowed.categories["make"])
+    assert m["fields"]["make"]["low_data"] == ["Hummer"] and m["fields"]["fuel_type"]["low_data"] == ["N"]
+    assert m["fields"]["fuel_type"]["labels"]["X"] == "Regular gasoline"
+    assert m["accuracy"]["typical_rmse"] == 0.631 and m["accuracy"]["new_vehicle_rmse"] == 0.888
+    assert m["accuracy"]["summary"].startswith("Typical error 0.63 L/100 km; about 0.89")
+    assert m["co2_factors"]["D"] == 26.95 and m["notes"][0]["value"] == "E"
+
+def test_health(client, bundle):
+    h = client.get("/health").json()
+    assert h["status"] == "ok" and h["model_sha256_ok"] is True and h["db"] == "disabled"
+    assert h["search_rows"] == len(client.app.state.search.rows) and h["uptime_s"] >= 0
+```
+(The fake card copies the section 6.2 metrics, so 0.631 and 0.888 hold.)
+- [ ] **Step 2: Run** `uv run pytest tests/test_meta_health.py -v`. Expected: FAIL.
+- [ ] **Step 3: Implement** both routes.
+- [ ] **Step 4: Run** `uv run pytest -v`. Expected: all pass.
+- [ ] **Step 5: Commit:** `git commit -m "feat: /meta and /health"`.
+
+---
+
+### Task T7: Database recorder, schema, migrations, retention
+
+Implements Part 1 sections 9, 9.1, 9.3.
+
+**Files:**
+- Create: `app/db.py`, `migrations/001_init.sql` (exactly section 9.1), `scripts/migrate.py`, `tests/test_db.py`
+- Modify: `app/main.py` (`app.state.recorder = make_recorder(settings.db_url)`)
+
+**Interfaces:**
+- Consumes: `PredictionRecord`, `Recorder` (T4).
+- Produces:
+  - `metadata` with SQLAlchemy `Table`s `prediction_log`, `search_miss`, `request_metrics` (same columns as `001_init.sql`)
+  - `class DbRecorder(Recorder)`: `__init__(self, engine: Engine)`, `failures: int`, and `status` = `"ok"` if the last write or ping succeeded, otherwise `"down"`. Every method catches `SQLAlchemyError`, logs it, increments `failures`, and never raises.
+  - `def make_recorder(db_url: str) -> Recorder` (`NullRecorder` when empty, otherwise a `DbRecorder` with `pool_pre_ping=True`, a `connect_timeout` of 3 s, and a background ping retry)
+  - `@dataclass class MetricsRow`: the `request_metrics` columns (T8 fills these in)
+  - `scripts/migrate.py`: `def apply_migrations(engine: Engine, migrations_dir: Path) -> list[str]` (applies `NNN_*.sql` files in order, skips the versions already in `schema_migrations`, and returns the ones applied), plus a `main()` that reads `CARVET_MIGRATE_DB_URL`
+
+- [ ] **Step 1: Write the failing tests** (SQLite engine with `metadata.create_all`, which is enough for the Core inserts):
+
+```python
+def test_record_prediction(sqlite_recorder): ...      # one row, all columns equal the PredictionRecord
+def test_record_search_miss(sqlite_recorder): ...
+def test_write_metrics_with_error_codes(sqlite_recorder): ...   # error_codes JSON round-trips
+def test_purge_older_than(sqlite_recorder): ...       # rows at now-400d deleted, now-10d kept, returns count
+def test_unreachable_db_never_raises():
+    r = make_recorder("mysql+pymysql://u:p@127.0.0.1:1/carvet")
+    r.record_prediction(sample_record()); assert r.failures == 1 and r.status == "down"
+def test_app_works_with_db_down(fake_models_dir, valid): ...   # db_url unreachable -> /predict 200, /health db == "down"
+def test_sql_matches_metadata():
+    # regex-extract table and column names from migrations/001_init.sql; equal to metadata (except schema_migrations)
+def test_apply_migrations_order_and_idempotent(tmp_path): ...   # 2 SQLite-compatible files -> ["001_a","002_b"], second run -> []
+```
+- [ ] **Step 2: Run** `uv run pytest tests/test_db.py -v`. Expected: FAIL.
+- [ ] **Step 3: Implement** `app/db.py`, `migrations/001_init.sql` and `scripts/migrate.py`.
+- [ ] **Step 4: Run** `uv run pytest -v`. Expected: all pass (`test_unreachable_db_never_raises` takes about 3 s).
+- [ ] **Step 5: Commit:** `git commit -m "feat: MySQL recorder, schema and migrations"`.
+
+---
+
+### Task T8: Metrics, JSON logs, internal stats, host gate, flush loop
+
+Implements Part 1 sections 7.1 (`/internal` gate), 9.3 (daily purge), 10.
+
+**Files:**
+- Create: `app/metrics.py`, `app/logging_setup.py`, `app/routes/internal.py`, `tests/test_metrics.py`
+- Modify: `app/main.py` (metrics middleware, logging, background loop in the lifespan)
+
+**Interfaces:**
+- Consumes: `request.state.error_codes` (T4), `Recorder.write_metrics` and `purge_older_than` (T7), `MetricsRow` (T7).
+- Produces:
+  - `class Metrics` with `observe(route: str, status: int, latency_ms: float, error_codes: list[str]) -> None`, `snapshot() -> dict` (per route: `count`, `status_2xx/4xx/5xx`, `p50_ms`, `p95_ms`, `error_codes`, plus `since`), and `drain_completed_minutes(now: datetime) -> list[MetricsRow]` (only minutes before `now`'s minute, removed once returned)
+  - Route labels: the matched route path without the slash (`"predict"`, `"search"`, `"vehicles"`, `"meta"`, `"health"`, `"internal"`), and `"other"` for anything unmatched
+  - `async def flush_once(app: FastAPI, now: datetime) -> None`, and a lifespan loop that calls it every 60 s and calls `purge_older_than(365)` once a day. It runs only when `recorder.status != "disabled"`.
+  - `def require_admin_host(request: Request) -> None` (404 `not_found` unless `settings.admin_host` is non-empty and equals the `Host` header without the port). `GET /internal/stats` → `metrics.snapshot()`.
+  - Log line (JSON, stdout): `{"ts", "request_id", "route", "status", "latency_ms", "model_version"}`, where `request_id` = the `cf-ray` header, otherwise `uuid4().hex`.
+
+- [ ] **Step 1: Write the failing tests:**
+
+```python
+def test_metrics_percentiles(): ...           # observe 1..100 ms -> p50 == 50.5 (+-1), p95 == 95.05 (+-1)
+def test_drain_completed_minutes_only(): ...  # obs at 10:00:30 and 10:01:10, drain at 10:01:20 -> one row (10:00), then []
+def test_stats_after_requests(admin_client, valid):
+    admin_client.post("/predict", json=valid); admin_client.post("/predict", json=valid)
+    admin_client.post("/predict", json={**valid, "model_year": 2027})
+    s = admin_client.get("/internal/stats").json()["routes"]["predict"]
+    assert (s["count"], s["status_2xx"], s["status_4xx"]) == (3, 2, 1)
+    assert s["error_codes"] == {"model_year:out_of_range:2027": 1}
+@pytest.mark.parametrize("admin_host,host", [("carvet-admin.test", "api.test"), ("", "carvet-admin.test")])
+def test_internal_hidden(fake_models_dir, admin_host, host): ...   # 404 not_found
+def test_log_line(client, valid, capsys): ...  # header cf-ray: abc -> JSON line with request_id "abc", route "predict",
+                                               # and no "make" / body content anywhere in the line
+async def test_flush_once_writes_rows(app_with_capture_recorder): ...
+```
+(Fixture `admin_client`: `Settings(admin_host="carvet-admin.test")`, a client with `headers={"host": "carvet-admin.test"}`.)
+- [ ] **Step 2: Run** `uv run pytest tests/test_metrics.py -v`. Expected: FAIL.
+- [ ] **Step 3: Implement** the modules.
+- [ ] **Step 4: Run** `uv run pytest -v`. Expected: all pass.
+- [ ] **Step 5: Commit:** `git commit -m "feat: request metrics, JSON logs and internal stats"`.
+
+---
+
+### Task T9: Dashboard, monitoring SQL, monitoring log
+
+Implements Part 1 section 10 (dashboard, monthly protocol).
+
+**Files:**
+- Create: `app/dashboard.py`, `app/templates/dashboard.html`, `scripts/monitoring_report.sql`, `docs/monitoring-log.md` (a heading plus a table template: Date | Checked by | MAE | Drift flags | Search misses | Action), `tests/test_dashboard.py`
+- Modify: `app/routes/internal.py` (`GET /internal/dashboard?days=1|7|30`, default 1)
+
+**Interfaces:**
+- Consumes: `DbRecorder.engine` (T7), `SearchIndex.get` (T5), `ModelCard` (T3), `require_admin_host` (T8).
+- Produces: `def fetch_dashboard(engine: Engine, days: int, index: SearchIndex, card: ModelCard) -> dict` with keys `traffic` (per-minute rows), `errors` (top 20 error codes), `search_misses` (top 20 normalized queries with counts), `input_mix` (per-field `{value: {"logged_share", "training_share"}}`, plus a `drift_flags` list for differences over 10 points), and `accuracy` (`{"n", "mae", "threshold_mae": 0.617, "threshold_rmse": 0.888}`, where MAE is over logged rows with `vehicle_id`, against `index.get(id).official_fuel`).
+
+- [ ] **Step 1: Write the failing tests** (seed the SQLite tables directly):
+
+```python
+def test_accuracy_mae(seeded): ...        # 2 rows with vehicle_id, errors 0.2 and 0.4 -> n == 2, mae == pytest.approx(0.3)
+def test_drift_flag(seeded): ...          # 100% fuel_type "E" logged -> "fuel_type:E" in drift_flags
+def test_top_misses(seeded): ...          # ordered by count desc
+def test_dashboard_page(admin_client_db): ...   # 200, text/html, contains "Carvet monitoring" and "chart"
+def test_dashboard_db_disabled(admin_client): ... # 200, contains "Database not configured"
+def test_dashboard_hidden(client): ...    # without the admin host -> 404
+```
+- [ ] **Step 2: Run** `uv run pytest tests/test_dashboard.py -v`. Expected: FAIL.
+- [ ] **Step 3: Implement** `fetch_dashboard`, the template (Chart.js loaded from cdnjs with an exact version; vendoring it is fine too), the route, and `monitoring_report.sql`, which runs the same three checks as Part 1 section 10's monthly protocol as plain MySQL queries.
+- [ ] **Step 4: Run** `uv run pytest -v`. Expected: all pass.
+- [ ] **Step 5: Commit:** `git commit -m "feat: internal monitoring dashboard and report"`.
+
+---
+
+### Gate G1 (team): produce the real model files
+
+The team applies `docs/005-backend-export-guide.md` to `CarVet.ipynb`, runs it locally with `uv`, completes its "Done when" list, and commits the notebook with outputs, plus the 4 files, to the notebook repo. Then send the builder the **notebook commit SHA**. T10 can't start without it.
+
+---
+
+### Task T10: Real `models/v1/` and real-model tests
+
+Implements Part 1 sections 2 (reference check), 6.1, 11 (reference, golden, integrity), constraint 4.
+
+**Files:**
+- Create: `models/v1/carvet_fuel_v1.joblib`, `models/v1/carvet_fuel_v1.json`, `models/v1/carvet_vehicles_v1.csv`, `models/v1/golden_v1.csv` (copied from the G1 commit, model renamed), `tests/test_real_model.py`
+
+**Interfaces:**
+- Consumes: everything above, with `Settings()` defaults (`models_dir=Path("models")`).
+
+- [ ] **Step 1: Copy the files** from the notebook repo at the G1 SHA (`git -C <notebook> show <sha>:<file> > models/v1/<name>`). Expected: `shasum -a 256 models/v1/*` equals the card's three hashes.
+- [ ] **Step 2: Write the tests** in `tests/test_real_model.py` (fixture `real_client` = `with TestClient(create_app(Settings(db_url="")))`):
+
+```python
+def test_reference_prediction(real_client):
+    r = real_client.post("/predict", json={"model_year": 2026, "make": "Toyota",
+        "vehicle_class": "Sport utility vehicle: Small", "engine_size_l": 2.5, "cylinders": 4,
+        "transmission": "AV", "fuel_type": "X"}).json()
+    assert (r["fuel_l_100km"], r["co2_g_km"]) == (5.83, 134)
+
+def test_golden(real_client):
+    b = real_client.app.state.bundle
+    g = pd.read_csv("models/v1/golden_v1.csv")
+    preds = b.pipeline.predict(g[b.card.features])
+    assert np.max(np.abs(preds - g["prediction"])) <= 1e-6
+
+def test_card_pins(real_client): ...   # sha256_file(model) == card.sha256;
+                                        # card.equivalence_check.reference_sha256 == "f18867f934473c3e598a9054683072e82acd0aa99c425de389bef4e99b059d65"
+def test_category_sizes(real_client): ...   # len(categories) == {"make": 56, "vehicle_class": 17, "transmission": 30, "fuel_type": 5}
+                                             # numeric["model_year"] == (1995.0, 2026.0)
+@pytest.mark.parametrize("q,make,model_contains", [("toyta rav4", "Toyota", "RAV4"), ("hundai", "Hyundai", ""),
+    ("f150", "Ford", "F-150"), ("crv", "Honda", "CR-V"), ("chevy silverado", "Chevrolet", "Silverado"),
+    ("vw golf", "Volkswagen", "Golf")])
+def test_real_typos(real_client, q, make, model_contains): ...   # a top-3 hit with that make and model_contains in model
+@pytest.mark.parametrize("change,code", [({"fuel_type": "N"}, ("fuel_type", "low_data")),
+    ({"make": "Hummer", "model_year": 2008}, ("make", "low_data")), ({"fuel_type": "E"}, ("fuel_type", "note"))])
+def test_real_warnings(real_client, change, code): ...   # code in the returned warnings
+```
+(For the Hummer case, use real values from a Hummer row in the vehicles CSV, not the Toyota reference specs, so that only `make` changes the warning set.)
+- [ ] **Step 3: Run** `uv run pytest -v`. Expected: all pass. If the golden test fails by less than `1e-4`, follow Part 1 section 11 (loosen and record why). Anything larger is a stop and report.
+- [ ] **Step 4: Commit:** `git commit -m "feat: add model v1 from notebook <sha>"`. The message body names the notebook commit SHA.
+
+---
+
+### Task T11: Container, compose, runbook, backups
+
+Implements Part 1 sections 6.5, 9.4, 12 (container, secrets), 14 (Docker, compose).
+
+**Files:**
+- Create: `Dockerfile`, `.dockerignore`, `compose.yaml`, `.env.example` (every `CARVET_*` var with placeholder values and comments, no real secrets), `scripts/backup_mysql.sh`, `docs/deploy.md`
+- Modify: `README.md` (a deploy section linking to `docs/deploy.md`)
+
+**Interfaces:**
+- Consumes: the app (T2 to T10), `scripts/migrate.py` (T7).
+- `docs/deploy.md` sections, in order: Overview diagram (copy of Part 1 section 5); VM setup (Ubuntu, Docker, `ufw` allow 8000 from `<cloudflared-ip>` only); MySQL CT (a version check, `CREATE DATABASE carvet`, `CREATE USER 'carvet_app'@'<api-vm-ip>'`, `GRANT SELECT, INSERT, DELETE ON carvet.*`, firewall 3306 from `<api-vm-ip>` only); Migrations (`CARVET_MIGRATE_DB_URL=... uv run python scripts/migrate.py`); Tunnel hostnames (`api.<domain>`, `carvet-admin.<domain>`); Access apps (service token, team emails); Worker secrets; Deploy; Rollback (Part 1 section 6.5); Backups (cron line for `scripts/backup_mysql.sh`, 14-day retention, copy target); Monthly monitoring (Part 1 section 10 protocol).
+
+- [ ] **Step 1: Write** the `Dockerfile`: `python:3.14-slim@sha256:<digest>`, `apt-get install --no-install-recommends libgomp1`, uv copied from `ghcr.io/astral-sh/uv:<exact tag>`, `uv sync --locked --no-dev`, a non-root user `carvet` (uid 10001), `COPY app models migrations scripts`, `CMD ["uv","run","--no-sync","uvicorn","app.main:app","--host","0.0.0.0","--port","8000","--workers","1","--proxy-headers"]`. `.dockerignore` excludes `.git`, `.venv`, `tests`, `.env*`.
+- [ ] **Step 2: Write** `compose.yaml`: service `api`, `build: .`, `env_file: .env`, `read_only: true`, `tmpfs: [/tmp]`, `ports: ["8000:8000"]`, `restart: unless-stopped`, `logging: {driver: json-file, options: {max-size: "10m", max-file: "5"}}`, `healthcheck` on `/health`.
+- [ ] **Step 3: Verify the image.** Run `docker compose build`, then `cp .env.example .env` (set `CARVET_ENV=prod`, empty DB URL), `docker compose up -d`, then `curl -s localhost:8000/health`.
+  Expected: `"model_sha256_ok":true`, `"db":"disabled"`. Then check that `curl -s -o /dev/null -w "%{http_code}" localhost:8000/docs` gives `404`, that `docker compose exec api id -u` gives `10001`, and that `docker compose exec api touch /app/x` fails with "Read-only file system". Finish with `docker compose down`.
+- [ ] **Step 4: Write** `scripts/backup_mysql.sh` (`set -euo pipefail`, `mysqldump --single-transaction carvet | gzip > <dir>/carvet-$(date +%F).sql.gz`, delete files older than 14 days, credentials from `~/.my.cnf`, not arguments) and `docs/deploy.md`. Check with `bash -n scripts/backup_mysql.sh` (exit 0).
+- [ ] **Step 5: Commit:** `git commit -m "feat: container, compose, deploy runbook and backups"`.
+
+---
+
+### Gate G2 (you): homelab and Cloudflare
+
+Follow `docs/deploy.md` on the real machines: VM, firewall, MySQL user, migrations, tunnel hostnames, Access apps, then the first deploy. Done when `/health` through `carvet-admin.<domain>` shows `db: "ok"` and the dashboard loads.
+
+### Final review (Opus 5.5)
+
+Whole-branch review against Part 1 and the Global Constraints, focused on the Review Focus list and on the interfaces where tasks meet (state names, recorder calls, error codes). Then open one PR from `feat/backend-v1`.
