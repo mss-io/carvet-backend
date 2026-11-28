@@ -64,18 +64,6 @@ sudo iptables -S DOCKER-USER   # the DROP rule must be listed
 
 `--ctorigdstport 8000` matches the port as clients used it, before Docker's rewrite. Here the host port and container port are both 8000.
 
-Verify. From another LAN machine that is not the cloudflared host, this must time out:
-
-```bash
-curl -m 5 http://<api-vm-ip>:8000/health
-```
-
-From the cloudflared host it must return JSON:
-
-```bash
-curl -m 5 http://<api-vm-ip>:8000/health
-```
-
 Create the secrets file:
 
 ```bash
@@ -94,31 +82,59 @@ Check the version first. The migrations need MySQL 8 or MariaDB 10.5 or newer:
 mysql --version
 ```
 
-As an admin user:
+As an admin user. The app user and the migration user must both be allowed from the API VM, because only the API VM can reach port 3306:
 
 ```sql
 CREATE DATABASE carvet CHARACTER SET utf8mb4;
 CREATE USER 'carvet_app'@'<api-vm-ip>' IDENTIFIED BY '<password>';
 GRANT SELECT, INSERT, DELETE ON carvet.* TO 'carvet_app'@'<api-vm-ip>';
-```
-
-Firewall on the CT: allow 3306 only from the API VM.
-
-```bash
-sudo ufw allow from <api-vm-ip> to any port 3306 proto tcp
+CREATE USER '<admin-user>'@'<api-vm-ip>' IDENTIFIED BY '<admin-password>';
+GRANT CREATE, ALTER, INDEX, DROP, SELECT, INSERT, UPDATE, DELETE ON carvet.* TO '<admin-user>'@'<api-vm-ip>';
 ```
 
 Make sure MySQL listens on the CT address (`bind-address` in the MySQL config), not only on localhost.
 
-## Migrations
-
-Run from a machine that can reach the CT, with the admin URL set in the shell only. Never put it in `.env`.
+Firewall on the CT: allow 3306 only from the API VM. ufw is inactive by default, so an allow rule alone does nothing. Allow SSH first, deny the rest, then enable:
 
 ```bash
-CARVET_MIGRATE_DB_URL='mysql+pymysql://<admin>:<password>@<ct-ip>/carvet' uv run python scripts/migrate.py
+sudo ufw allow OpenSSH
+sudo ufw allow from <api-vm-ip> to any port 3306 proto tcp
+sudo ufw default deny incoming
+sudo ufw enable
 ```
 
-The script applies `migrations/NNN_*.sql` in order and records them in `schema_migrations`. Running it again does nothing.
+ufw often does not work inside an unprivileged Proxmox LXC container. If `ufw enable` fails, use the Proxmox firewall for the CT instead: Datacenter > Firewall (enable it), then CT > Firewall > Options (enable it, input policy DROP), and add rules that allow TCP 3306 from `<api-vm-ip>` and TCP 22 from your admin address.
+
+Check it. From the API VM this must connect:
+
+```bash
+nc -zv -w 5 <ct-ip> 3306
+```
+
+From another LAN host (not the API VM) the same command must fail:
+
+```bash
+nc -zv -w 5 <ct-ip> 3306
+```
+
+## Migrations
+
+Run migrations on the API VM, through the image. Only the API VM can reach the CT, and the image already has Python and `scripts/migrate.py`. Build the image first (the `.env` file from VM setup must exist, because compose reads it):
+
+```bash
+docker compose build
+```
+
+Set the admin URL in the shell only. Never put it in `.env`. The leading space keeps the line out of shell history in bash with `HISTCONTROL=ignorespace` (the Ubuntu default), and `read -s` keeps the password off the screen:
+
+```bash
+ read -rs -p 'Admin password: ' ADMIN_PW; echo
+ export CARVET_MIGRATE_DB_URL="mysql+pymysql://<admin-user>:${ADMIN_PW}@<ct-ip>/carvet"
+docker compose run --rm --no-deps -e CARVET_MIGRATE_DB_URL api uv run --no-sync python scripts/migrate.py
+unset ADMIN_PW CARVET_MIGRATE_DB_URL
+```
+
+The bare `-e CARVET_MIGRATE_DB_URL` passes the value from the shell without putting it on the command line. The script applies `migrations/NNN_*.sql` in order and records them in `schema_migrations`. Running it again does nothing. It runs fine in the read-only container.
 
 ## Tunnel hostnames
 
@@ -167,6 +183,20 @@ curl -s localhost:8000/health
 Expected: `"status":"ok"`, `"model_sha256_ok":true` and `"db":"ok"`. Without a database the value is `"db":"disabled"`. Then open `https://carvet-admin.<domain>/internal/dashboard` and sign in.
 
 Useful commands: `docker compose ps` (shows health), `docker compose logs -f api`.
+
+### Verify the firewall
+
+Do this once the container is running. From another LAN machine that is not the cloudflared host, this must time out (curl exit code 28). A refused connection is not a pass, because it only means nothing is listening:
+
+```bash
+curl -m 5 http://<api-vm-ip>:8000/health; echo "exit=$?"
+```
+
+From the cloudflared host the same command must return JSON:
+
+```bash
+curl -m 5 http://<api-vm-ip>:8000/health
+```
 
 ## Rollback
 
