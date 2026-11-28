@@ -408,3 +408,64 @@ def test_two_processes_flush_the_same_minute(sqlite_recorder):
 def test_failed_write_log_names_the_table(sqlite_recorder, caplog):
     sqlite_recorder.write_metrics([object()])
     assert any("request_metrics" in r.getMessage() for r in caplog.records if r.name == "carvet.db")
+
+
+def _op_error(errno):
+    import pymysql
+    return OperationalError("INSERT", {}, pymysql.err.OperationalError(errno, "server says no"))
+
+
+@pytest.mark.parametrize("errno", [1054, 1142, 1205, 1213])
+def test_server_side_errors_do_not_mark_down(sqlite_recorder, errno):
+    # MySQL answered: the database is up, only this write was rejected (unknown column, no grant, lock).
+    sqlite_recorder.engine.begin = lambda: (_ for _ in ()).throw(_op_error(errno))
+    sqlite_recorder.record_prediction(sample_record())
+    assert sqlite_recorder.failures == 1 and sqlite_recorder.status == "ok" and sqlite_recorder._thread is None
+
+
+@pytest.mark.parametrize("errno", [2003, 2006, 2013, 1045])
+def test_connection_errors_mark_down(errno):
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    rec = DbRecorder(engine, retry_interval_s=3600)
+    try:
+        engine.begin = lambda: (_ for _ in ()).throw(_op_error(errno))
+        rec.record_prediction(sample_record())
+        assert rec.status == "down"
+    finally:
+        rec.close()
+
+
+def test_retry_thread_clears_itself_so_a_new_outage_starts_a_new_one():
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    metadata.create_all(engine)
+    rec = DbRecorder(engine, retry_interval_s=0.01)
+    try:
+        rec._mark_down()
+        first = rec._thread
+        first.join(timeout=5)
+        assert rec.status == "ok" and rec._thread is None  # cleared together with the status
+        rec._mark_down()
+        assert rec._thread is not None and rec._thread is not first
+    finally:
+        rec.close()
+
+
+def test_write_metrics_reports_success(sqlite_recorder):
+    row = MetricsRow(datetime(2026, 11, 28, 10, 5, tzinfo=UTC), "predict", 1, 1, 0, 0)
+    assert sqlite_recorder.write_metrics([row]) is True
+    sqlite_recorder._mark_down()
+    assert sqlite_recorder.write_metrics([row]) is False
+
+
+def test_migration_splitter_respects_quotes():
+    from scripts.migrate import _statements
+
+    sql = ("UPDATE t SET note = 'a -- b; c' WHERE id = 1;\n"
+           "-- a comment; with a semicolon\n"
+           "CREATE TABLE x (id INT, s VARCHAR(9) DEFAULT 'x;y'); -- trailing\n"
+           'INSERT INTO x VALUES (1, "it\'s; fine");')
+    assert _statements(sql) == [
+        "UPDATE t SET note = 'a -- b; c' WHERE id = 1",
+        "CREATE TABLE x (id INT, s VARCHAR(9) DEFAULT 'x;y')",
+        'INSERT INTO x VALUES (1, "it\'s; fine")',
+    ]

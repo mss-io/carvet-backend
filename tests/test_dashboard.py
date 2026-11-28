@@ -123,7 +123,7 @@ def test_dashboard_bad_days(admin_client_db):
     r = admin_client_db.get("/internal/dashboard?days=3")
     assert r.status_code == 422 and "detail" in r.json()
     codes = admin_client_db.app.state.metrics.snapshot()["routes"]["internal"]["error_codes"]
-    assert any(c.startswith("days:") for c in codes) and not any(c.startswith("body:") for c in codes)
+    assert any(c.startswith("query.days:") for c in codes) and not any(c.startswith("body:") for c in codes)
 
 
 def test_dashboard_db_disabled(admin_client):
@@ -323,3 +323,36 @@ def test_logout_also_on_unavailable_page(fake_models_dir, monkeypatch):
         monkeypatch.setattr(internal, "fetch_dashboard", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
         r = c.get("/internal/dashboard", headers={"cf-access-authenticated-user-email": "ana@example.com"})
     assert "Database unavailable" in r.text and "/cdn-cgi/access/logout" in r.text
+
+
+def test_accuracy_and_mix_ignore_other_model_versions(seeded, sqlite_recorder, client):
+    before = seeded(1)
+    a = client.app.state.search.rows[0]
+    old = _pred(None, a.vehicle_id, a.official_fuel + 5.0, fuel_type="D", make="Hummer")
+    old["model_version"] = "v0"
+    with sqlite_recorder.engine.begin() as conn:
+        conn.execute(insert(prediction_log), [old])
+    after = seeded(1)
+    assert after["accuracy"] == before["accuracy"]
+    assert after["input_mix"]["fuel_type"] == before["input_mix"]["fuel_type"]
+
+
+def test_search_miss_total_counts_every_miss(seeded, sqlite_recorder):
+    with sqlite_recorder.engine.begin() as conn:
+        conn.execute(insert(search_miss), [
+            {"created_at": _now(), "normalized_query": f"q{i}", "best_score": 1.0} for i in range(30)
+        ])
+    d = seeded(1)
+    assert len(d["search_misses"]) == 20 and d["search_miss_total"] == 36  # 6 seeded + 30
+    checks = {c["key"]: c for c in summarize([], d)["checks"]}
+    assert checks["misses"]["value"] == "36"
+
+
+def test_query_parameter_codes_are_told_apart(admin_client):
+    admin_client.get("/vehicles", params={"model": "X", "year": 2020})
+    admin_client.post("/predict", json={})
+    codes = admin_client.app.state.metrics.snapshot()["routes"]
+    assert "query.make:missing" in codes["vehicles"]["error_codes"]
+    assert "make:missing" in codes["predict"]["error_codes"]
+    assert describe_error("query.make:missing") == "Make was missing (in a search or car lookup)"
+    assert describe_error("query.q:query_length") == "Search text was too short or too long"

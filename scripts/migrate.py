@@ -26,8 +26,41 @@ _NAME = re.compile(r"^\d{3}_.+\.sql$")
 
 
 def _statements(sql: str) -> list[str]:
-    no_comments = "\n".join(line.split("--", 1)[0] for line in sql.splitlines())
-    return [s.strip() for s in no_comments.split(";") if s.strip()]
+    """Split a migration into statements on ";", skipping "--" comments.
+
+    Quote-aware: a ";" or "--" inside '...', "..." or `...` (with doubled or backslash-escaped
+    quotes) is part of the statement, so string literals and defaults survive intact.
+    """
+    statements, cur, quote, i, n = [], [], None, 0, len(sql)
+    while i < n:
+        ch = sql[i]
+        if quote:
+            cur.append(ch)
+            if ch == "\\" and quote != "`" and i + 1 < n:
+                cur.append(sql[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                if i + 1 < n and sql[i + 1] == quote:  # doubled quote inside the literal
+                    cur.append(sql[i + 1])
+                    i += 2
+                    continue
+                quote = None
+        elif ch in "'\"`":
+            quote = ch
+            cur.append(ch)
+        elif ch == "-" and sql.startswith("--", i):
+            while i < n and sql[i] != "\n":
+                i += 1
+            continue
+        elif ch == ";":
+            statements.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    statements.append("".join(cur).strip())
+    return [st for st in statements if st]
 
 
 def _files(migrations_dir: Path) -> list[Path]:

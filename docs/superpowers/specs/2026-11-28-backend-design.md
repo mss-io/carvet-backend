@@ -342,7 +342,7 @@ Exact match on all three (case-sensitive, values taken from a `/search` result).
 
 - Database `carvet`. App user `carvet_app` with only `SELECT, INSERT, DELETE` on `carvet.*`. Migrations run manually with an admin user.
 - Driver: SQLAlchemy 2 Core + PyMySQL (connection pooling, no ORM).
-- All writes happen **after the response is sent** (FastAPI background tasks). DB errors are caught, logged (with the table name), and counted, and never fail a request. While the DB is marked down, writes are skipped and counted without connecting, so an outage cannot tie up worker threads on connect or pool timeouts; the retry ping restores writing. `CARVET_DB_URL` empty means DB disabled (tests, local dev).
+- All writes happen **after the response is sent** (FastAPI background tasks). DB errors are caught, logged (with the table name), and counted, and never fail a request. While the DB is marked down, writes are skipped and counted without connecting, so an outage cannot tie up worker threads on connect or pool timeouts; the retry ping restores writing. `CARVET_DB_URL` empty means DB disabled (tests, local dev). Only real connection problems mark it down (MySQL client errors 2002/2003/2005/2006/2013/2055, too many connections 1040, login or host refusals 1045/1129/1130, a pool timeout, an invalidated connection); a server answer such as an unknown column, a missing grant, a lock wait timeout or a deadlock counts as a failed write while the DB stays "ok". On shutdown the in-memory metric buckets (including the current minute) are flushed once, so a restart or deploy loses none. `db_write_failures` moves on only after a metrics batch is written, so failures during an outage are reported by the first flush after it. Migrations are split into statements by a quote-aware splitter, so `;` and `--` inside string literals are safe.
 - Migrations: `migrations/NNN_name.sql` files, applied in order by `scripts/migrate.py`, recorded in `schema_migrations`. The script is interactive: it asks for the host, port, database, admin user and password (hidden), builds the URL itself (no manual encoding), lists the pending migrations and applies them only after a `y`. Nothing is read from `.env`. `CARVET_MIGRATE_DB_URL` (a full URL in the shell) skips the questions for scripted runs. The app never changes the schema; migrations run again whenever an update adds a file.
 - One-time DB setup (create database, `carvet_app` user and grants) is a SQL snippet in `docs/deploy-proxmox.md`.
 - Assumes MySQL 8.x (JSON column type). Check the CT's version.
@@ -402,6 +402,9 @@ minute and route, so nothing else changes.
 
 `error_codes` holds codes only, never full request bodies. Rejected `model_year` values are kept
 inside the code (e.g. `:2027`), because years after 2026 are a drift signal. No other rejected values are kept.
+Codes for `/predict` body fields are `<field>:<type>` (for example `make:missing`); codes for query parameters start
+with `query.` (for example `query.make:missing` from `/vehicles`, `query.q:query_length` from `/search`), so the two
+sources stay apart on the dashboard.
 
 ### 9.2 Privacy: what is not logged
 
@@ -438,8 +441,8 @@ If the CT already has dump-based backups, add `carvet` to them instead.
   1. Usage over time (predictions, searches, form loads), problems over time (invalid input and failures as stacked columns), and prediction answer time (typical p50 and worst-minute p95), one point per hour (24 h), 6 hours (7 d) or day (30 d), empty periods shown as zero.
   2. Top `error_codes`, each explained in a sentence (for example "Model year 2027 is outside the years the model knows").
   3. Top search misses (alias candidates).
-  4. Input mix vs training: share of each fuel type, top makes, classes, and year bands in `prediction_log` vs `category_counts`, as paired bars, with values that drift by more than 10 points marked.
-  5. Accuracy: MAE of `fuel_pred` vs official Combined for logged rows with `vehicle_id`, shown on a meter against the 0.617 MAE limit, with the 0.888 time-check RMSE in the table.
+  4. Input mix vs training: share of each fuel type, top makes, classes, and year bands in `prediction_log` (rows of the model version being served only) vs `category_counts`, as paired bars, with values that drift by more than 10 points marked.
+  5. Accuracy: MAE of `fuel_pred` vs official Combined for logged rows with `vehicle_id` of the model version being served, shown on a meter against the 0.617 MAE limit, with the 0.888 time-check RMSE in the table.
   Every chart has a "Show the numbers" table, light and dark themes use a colorblind-checked palette, and a short glossary explains the terms. Behind Cloudflare Access, the header shows the signed-in email (from `Cf-Access-Authenticated-User-Email`, display only) and a **Log out** link to `/cdn-cgi/access/logout`, which ends the Access session. Without that header (local or direct LAN access) the link is hidden.
 - **`scripts/monitoring_report.sql`:** the same queries as plain SQL, for the ARTI409 write-up and as a backup.
 - **No alerting.** Downtime is only noticed when someone checks. This is an accepted limitation, worth stating in the ARTI409 report as a future improvement (e.g. Uptime Kuma).

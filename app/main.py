@@ -4,7 +4,7 @@ import json
 import logging
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -15,7 +15,7 @@ from app.config import Settings
 from app.db import make_recorder
 from app.logging_setup import ACCESS_LOGGER, configure_logging
 from app.errors import error_response, register_error_handlers
-from app.metrics import KNOWN_ROUTES, Metrics, flush_loop
+from app.metrics import KNOWN_ROUTES, Metrics, flush_loop, flush_once
 from app.model_store import load_bundle
 from app.recording import NullRecorder
 from app.routes.internal import is_admin_host
@@ -191,6 +191,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 flusher.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await flusher
+                # Write what is still in memory (the last completed minute and the current one), so
+                # a restart or deploy does not lose them. The next process uses its own instance rows.
+                await flush_once(app, datetime.now(UTC) + timedelta(minutes=1))
             close = getattr(recorder, "close", None)
             if close:
                 close()  # stops the DB retry thread and disposes the pool

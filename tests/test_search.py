@@ -82,7 +82,7 @@ def test_query_length_error_code(settings):
 
     with TestClient(app) as c:
         c.get("/search", params={"q": "a"})
-    assert seen[-1] == ["q:query_length"]
+    assert seen[-1] == ["query.q:query_length"]
 
 
 def test_limit_bounds(client):

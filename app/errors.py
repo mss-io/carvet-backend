@@ -31,12 +31,14 @@ QUERY_FIELDS = frozenset({"q", "year", "make", "model", "limit", "days"})
 
 def _code(loc: list[Any], type_: str) -> str:
     # loc[-1] can be client-controlled (extra keys, JSON offsets); only known fields are kept.
+    # Query parameters come first and carry a "query." prefix, so /vehicles?make=... never looks
+    # like the same field missing from a /predict body.
+    if loc and loc[0] == "query":
+        if len(loc) == 2 and loc[1] in QUERY_FIELDS:
+            return f"query.{loc[1]}:{type_}"
+        return f"query:{type_}"
     if len(loc) > 1 and loc[-1] in PredictRequest.model_fields:
         return f"{loc[-1]}:{type_}"
-    if len(loc) == 2 and loc[0] == "query" and loc[1] in QUERY_FIELDS:
-        return f"{loc[1]}:{type_}"
-    if loc and loc[0] == "query":
-        return f"query:{type_}"
     return f"body:{type_}" if loc else type_
 
 

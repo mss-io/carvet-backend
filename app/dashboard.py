@@ -65,9 +65,13 @@ def _misses(conn, since: datetime) -> list[dict]:
     return [{"query": q, "count": int(count)} for q, count in rows]
 
 
-def _grouped(conn, column, since: datetime) -> Counter:
+def _grouped(conn, column, since: datetime, version: str) -> Counter:
     p = prediction_log.c
-    rows = conn.execute(select(column, func.count()).where(p.created_at >= since).group_by(column))
+    rows = conn.execute(
+        select(column, func.count())
+        .where(p.created_at >= since, p.model_version == version)  # only the model being served
+        .group_by(column)
+    )
     return Counter({str(v): int(n) for v, n in rows})
 
 
@@ -75,9 +79,9 @@ def _input_mix(conn, since: datetime, index: SearchIndex, card: ModelCard) -> di
     mix: dict = {}
     for field in MIX_FIELDS:
         training = Counter(card.category_counts.get(FIELD_TO_COLUMN[field], {}))
-        mix[field] = _mix(_grouped(conn, prediction_log.c[field], since), training)
+        mix[field] = _mix(_grouped(conn, prediction_log.c[field], since, card.version), training)
     logged_years = Counter()
-    for year, n in _grouped(conn, prediction_log.c.model_year, since).items():
+    for year, n in _grouped(conn, prediction_log.c.model_year, since, card.version).items():
         logged_years[_band(int(year))] += n
     # The card has no year counts, so the vehicles CSV rows in the search index stand in as
     # the training proxy for the model_year band.
@@ -99,7 +103,10 @@ def _accuracy(conn, since: datetime, index: SearchIndex, card: ModelCard) -> dic
     p = prediction_log.c
     errors = []
     for vehicle_id, fuel_pred in conn.execute(
-        select(p.vehicle_id, p.fuel_pred).where(p.created_at >= since, p.vehicle_id.is_not(None))
+        # Only the model being served: its vehicle IDs and thresholds do not apply to older versions.
+        select(p.vehicle_id, p.fuel_pred).where(
+            p.created_at >= since, p.vehicle_id.is_not(None), p.model_version == card.version
+        )
     ):
         row = index.get(vehicle_id)
         if row is not None:
@@ -123,6 +130,10 @@ def fetch_dashboard(engine: Engine, days: int, index: SearchIndex, card: ModelCa
             "traffic": _traffic(conn, since),
             "errors": _errors(conn, since),
             "search_misses": _misses(conn, since),
+            "search_miss_total": int(
+                conn.execute(select(func.count()).select_from(search_miss).where(search_miss.c.created_at >= since))
+                .scalar() or 0
+            ),
             "input_mix": _input_mix(conn, since, index, card),
             "accuracy": _accuracy(conn, since, index, card),
         }
@@ -226,10 +237,21 @@ STATUS_RANK = {"good": 0, "neutral": 0, "warning": 1, "critical": 2}
 FEW_ROWS = 30
 
 
+_BODY_FIELDS = frozenset({"model_year", "make", "vehicle_class", "engine_size_l", "cylinders", "transmission",
+                          "fuel_type", "vehicle_id"})
+
+
 def describe_error(code: str) -> str:
-    """Turn an error code such as 'model_year:out_of_range:2027' into a short sentence."""
+    """Turn an error code such as 'model_year:out_of_range:2027' into a short sentence.
+
+    Query-parameter codes start with "query." (for example 'query.make:missing' from /vehicles);
+    when the field name also exists in the /predict body, the sentence says where it came from.
+    """
     if code in _WHOLE_TEXT:
         return _WHOLE_TEXT[code]
+    if code.startswith("query."):
+        text = describe_error(code[len("query."):])
+        return f"{text} (in a search or car lookup)" if code[6:].partition(":")[0] in _BODY_FIELDS else text
     field, _, rest = code.partition(":")
     kind, _, value = rest.partition(":")
     name = FIELD_LABELS.get(field, field.replace("_", " ").capitalize())
@@ -352,7 +374,8 @@ def summarize(rows: list[dict], data: dict) -> dict:
              "Predictions for unusual cars can be less reliable.",
     })
 
-    misses = sum(m["count"] for m in data["search_misses"])
+    # The total of every miss in the period; the list itself only shows the top 20 queries.
+    misses = data.get("search_miss_total", sum(m["count"] for m in data["search_misses"]))
     checks.append({
         "key": "misses", "title": "Searches with no result", "status": "neutral",
         "value": f"{misses:,}" if misses else "None",

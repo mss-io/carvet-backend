@@ -260,3 +260,39 @@ def test_root_other_methods_are_404_on_other_hosts(fake_models_dir, method):
         r = getattr(c, method)("/")
     assert r.status_code == 404 and r.json()["detail"][0]["type"] == "not_found"
     assert "allow" not in {k.lower() for k in r.headers}
+
+
+@pytest.mark.anyio
+async def test_failure_count_waits_for_a_successful_write(client):
+    class Flaky(FakeRecorder):
+        def __init__(self):
+            super().__init__(failures=5)
+            self.ok = False
+
+        def write_metrics(self, rows):
+            if not self.ok:
+                return False  # skipped while the DB is down: these rows are lost
+            return super().write_metrics(rows) or True
+
+    app = client.app
+    rec = Flaky()
+    app.state.recorder = rec
+    app.state.metrics.observe("health", 200, 1.0, [], now=datetime(2026, 1, 1, 10, 0, 5, tzinfo=UTC))
+    await flush_once(app, datetime(2026, 1, 1, 10, 1, tzinfo=UTC))
+    rec.ok = True
+    app.state.metrics.observe("health", 200, 1.0, [], now=datetime(2026, 1, 1, 10, 1, 5, tzinfo=UTC))
+    await flush_once(app, datetime(2026, 1, 1, 10, 2, tzinfo=UTC))
+    assert [r.db_write_failures for r in rec.rows] == [5]  # not lost with the dropped batch
+
+
+def test_shutdown_flushes_the_buckets_still_in_memory(fake_models_dir, monkeypatch):
+    import app.metrics as metrics_mod
+
+    rec = FakeRecorder()
+    monkeypatch.setattr(app_main, "make_recorder", lambda url: rec)
+    monkeypatch.setattr(metrics_mod, "FLUSH_INTERVAL_S", 3600)  # the loop never gets to flush
+    app = create_app(Settings(models_dir=fake_models_dir, db_url="", admin_host=ADMIN))
+    with TestClient(app, headers={"host": ADMIN}) as c:
+        c.get("/health")
+        c.post("/predict", json={})
+    assert {"health", "predict"} <= {r.route for r in rec.rows}

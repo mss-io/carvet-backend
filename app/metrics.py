@@ -130,9 +130,10 @@ class Metrics:
 async def flush_once(app: FastAPI, now: datetime) -> None:
     """Write the completed minutes to the recorder. Never raises (DB failures must not matter).
 
-    db_write_failures: the increase in recorder.failures since the last flush that had rows. It is put
-    on the "health" row of the first drained minute, or on that minute's first row if it has no
-    health row. A flush with no rows leaves the delta pending for the next one.
+    db_write_failures: the increase in recorder.failures since the last flush whose rows were
+    written. It is put on the "health" row of the first drained minute, or on that minute's first row
+    if it has no health row. The count only moves on once a write succeeds, so failures during an
+    outage (when these rows are dropped too) are reported by the first flush after it.
     """
     try:
         rows = app.state.metrics.drain_completed_minutes(now)
@@ -141,13 +142,14 @@ async def flush_once(app: FastAPI, now: datetime) -> None:
         recorder = app.state.recorder
         failures = getattr(recorder, "failures", 0)
         delta = failures - getattr(app.state, "metrics_failures_seen", 0)
-        app.state.metrics_failures_seen = failures
         if delta > 0:
             first_minute = rows[0].minute
             same = [r for r in rows if r.minute == first_minute]
             target = next((r for r in same if r.route == "health"), same[0])
             target.db_write_failures = delta
-        await run_in_threadpool(recorder.write_metrics, rows)
+        written = await run_in_threadpool(recorder.write_metrics, rows)
+        if written is not False:
+            app.state.metrics_failures_seen = failures
     except Exception:
         logger.exception("metrics flush failed")
 

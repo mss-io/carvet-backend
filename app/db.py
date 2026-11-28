@@ -117,6 +117,13 @@ def _naive_utc(dt: datetime) -> datetime:
     return dt
 
 
+# MySQL client and login errors: the database is unreachable or refuses the connection.
+# 2002/2003 cannot connect, 2005 unknown host, 2006 gone away, 2013 lost during query,
+# 2055 lost (system error), 1040 too many connections, 1045 access denied (login),
+# 1129/1130 host blocked or not allowed.
+CONNECTION_ERRNOS = frozenset({2002, 2003, 2005, 2006, 2013, 2055, 1040, 1045, 1129, 1130})
+
+
 def _instance_id() -> str:
     """Unique per process start: host (the pod or container name) + pid + random, at most 64 chars."""
     return f"{socket.gethostname()[:40]}-{os.getpid()}-{secrets.token_hex(3)}"[:64]
@@ -146,16 +153,28 @@ class DbRecorder:
     def _mark_down(self) -> None:
         with self._lock:
             self._status = "down"
-            if self._stop.is_set() or (self._thread is not None and self._thread.is_alive()):
+            # The retry thread clears self._thread under this lock when it succeeds, so "no thread"
+            # always means "start one" (checking is_alive() could miss a thread that is exiting).
+            if self._stop.is_set() or self._thread is not None:
                 return
             self._thread = threading.Thread(target=self._retry_loop, name="carvet-db-retry", daemon=True)
             self._thread.start()
 
     @staticmethod
     def _is_connectivity_error(exc: Exception) -> bool:
-        if isinstance(exc, (OperationalError, InterfaceError, PoolTimeoutError)):
+        """True only when the database could not be reached or logged into.
+
+        pymysql raises OperationalError for many server answers too (unknown column, missing grant,
+        lock wait timeout, deadlock); the server is up then, so those count as bad-row failures.
+        """
+        if isinstance(exc, (InterfaceError, PoolTimeoutError)):
             return True
-        return isinstance(exc, DBAPIError) and bool(exc.connection_invalidated)
+        if isinstance(exc, DBAPIError) and exc.connection_invalidated:
+            return True
+        if isinstance(exc, OperationalError):
+            errno = exc.orig.args[0] if exc.orig is not None and exc.orig.args else None
+            return not isinstance(errno, int) or errno in CONNECTION_ERRNOS
+        return False
 
     def _fail(self, table: str, exc: Exception) -> None:
         # Log the table name only: never request data (the exception text may echo parameters).
@@ -186,7 +205,9 @@ class DbRecorder:
             except Exception:
                 logger.warning("db retry ping failed")
                 continue
-            self._mark_ok()
+            with self._lock:  # status and thread change together; see _mark_down
+                self._status = "ok"
+                self._thread = None
             return
 
     def close(self) -> None:
@@ -253,9 +274,12 @@ class DbRecorder:
         except Exception as exc:
             self._fail("search_miss", exc)
 
-    def write_metrics(self, rows: list) -> None:
-        if not rows or self._skip_while_down():
-            return
+    def write_metrics(self, rows: list) -> bool:
+        """Insert the rows; True when they were written (an empty list counts as written)."""
+        if not rows:
+            return True
+        if self._skip_while_down():
+            return False
         try:
             values = [
                 {
@@ -276,8 +300,10 @@ class DbRecorder:
             with self.engine.begin() as conn:
                 conn.execute(insert(request_metrics), values)
             self._mark_ok()
+            return True
         except Exception as exc:
             self._fail("request_metrics", exc)
+            return False
 
     def purge_older_than(self, days: int) -> int:
         try:
