@@ -77,6 +77,18 @@ def test_unknown_card_key_refused(fake_models_dir):
         load_bundle(fake_models_dir, "v1")
 
 
+def test_fallback_card_with_equivalence_note_loads(fake_models_dir):
+    # The notebook's fallback (9.5) writes allclose false plus a note (spec section 15, step 3)
+    note = "The re-run model did not match, so the DATA440 model file was restored and used for every export."
+    _rewrite_card(
+        fake_models_dir,
+        lambda c: c["equivalence_check"].update({"allclose": False, "note": note}),
+    )
+    b = load_bundle(fake_models_dir, "v1")
+    assert b.card.equivalence_check.allclose is False
+    assert b.card.equivalence_check.note == note
+
+
 def test_unknown_version_refused(fake_models_dir):
     with pytest.raises(ModelIntegrityError):
         load_bundle(fake_models_dir, "v9")

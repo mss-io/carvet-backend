@@ -48,6 +48,7 @@ class EquivalenceCheck(_Strict):
     reference_sha256: str
     rows: int
     allclose: bool
+    note: str | None = None  # set by the notebook's fallback when allclose is false (spec section 15)
 
 
 class Scores(_Strict):
