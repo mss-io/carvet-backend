@@ -1,6 +1,8 @@
 # Deploy on the Proxmox homelab
 
-How to run the Carvet API on the homelab. Follow the sections in order the first time. Replace every `<placeholder>` with your own value.
+How to run the Carvet API on the homelab: the VM, the MySQL CT, migrations, deploy, rollback, backups and monitoring. Follow the sections in order the first time. Replace every `<placeholder>` with your own value.
+
+The Cloudflare side (tunnel routes, Access apps, the Worker's token) is in [deploy-cloudflare.md](deploy-cloudflare.md). Do it after the Deploy section below works locally on the VM.
 
 ## Overview
 
@@ -97,40 +99,6 @@ The script applies `migrations/NNN_*.sql` in order and records each one in `sche
 
 Run it again whenever an update adds a file to `migrations/`, before `docker compose up -d` starts the new version (see Deploy). The app never changes the tables itself.
 
-## Tunnel hostnames
-
-In Cloudflare Zero Trust, open Networks > Tunnels, pick the existing tunnel, and add two public hostnames. Both point to `http://<api-vm-ip>:8000`:
-
-- `api.<domain>`
-- `carvet-admin.<domain>`
-
-The API only serves `/internal/*` when the Host header equals `CARVET_ADMIN_HOST`, so `api.<domain>` can never reach it.
-
-There is no firewall on the VM or the CT. Anyone on the home network can reach port 8000 directly, skip Cloudflare Access and the Worker's rate limit, and open the dashboard by sending `Host: carvet-admin.<domain>`. This is an accepted risk: the dashboard shows only counts, error codes and search misses, with no personal data. MySQL still only accepts the Carvet users from the API VM's address, and their passwords.
-
-## Access apps
-
-Create one Access application per hostname (Zero Trust > Access > Applications > Add > Self-hosted).
-
-- `api.<domain>`: one policy with action Service Auth, including the service token that the Worker uses. Create the token under Access > Service Auth > Service Tokens. Copy the ID and secret when shown, because the secret is shown once. Service tokens do not use user seats.
-- `carvet-admin.<domain>`: one policy with action Allow, listing the team emails.
-
-Notes on seats:
-
-- The free Zero Trust plan has 50 user seats. A seat is taken at a person's first login.
-- To remove someone, delete their email from the policy first. Then remove the user in Zero Trust > Team & Resources > Users. Removing the seat alone does not block them.
-
-## Worker secrets
-
-In the frontend repo, set these for the Worker:
-
-```bash
-npx wrangler secret put ACCESS_CLIENT_ID
-npx wrangler secret put ACCESS_CLIENT_SECRET
-```
-
-`API_ORIGIN` is a plain var in `wrangler.jsonc`, not a secret: `https://api.<domain>`.
-
 ## Deploy
 
 On the VM:
@@ -145,16 +113,11 @@ curl -s localhost:8000/health
 
 For an update, check whether `git pull` brought a new file in `migrations/` (`git diff --stat HEAD@{1} -- migrations`). If it did, run the Migrations step after `docker compose build` and before `docker compose up -d`. Otherwise the new version starts against the old tables, and its database writes fail quietly.
 
-Expected: `"status":"ok"`, `"model_sha256_ok":true` and `"db":"ok"`. Without a database the value is `"db":"disabled"`. Then open `https://carvet-admin.<domain>/internal/dashboard` and sign in.
+Expected: `"status":"ok"`, `"model_sha256_ok":true` and `"db":"ok"`. Without a database the value is `"db":"disabled"`.
 
-Smoke test of the whole API through the tunnel, from a machine where `bruno/.env` is filled in (see the README, "Manual API testing with Bruno"):
+The first time, continue with [deploy-cloudflare.md](deploy-cloudflare.md) to publish the API and the dashboard. For later updates nothing changes on Cloudflare.
 
-```bash
-cd bruno
-npx @usebruno/cli@4.4.0 run 1-health-meta 2-predict 3-search-vehicles 4-pick-and-predict -r --env tunnel
-```
-
-Expected: every request and test passes. `/internal/*` is skipped because `carvet-admin.<domain>` needs an email login.
+There is no firewall on the VM or the CT. Anyone on the home network can reach port 8000 directly, skip Cloudflare Access and the Worker's rate limit, and open the dashboard by sending `Host: carvet-admin.<domain>`. This is an accepted risk: the dashboard shows only counts, error codes and search misses, with no personal data. MySQL still only accepts the Carvet users from the API VM's address, and their passwords.
 
 Useful commands: `docker compose ps` (shows health), `docker compose logs -f api`.
 

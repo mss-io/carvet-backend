@@ -41,4 +41,5 @@ The access headers are added by a pre-request script in `bruno/collection.bru`, 
 
 - Mac: [docs/local-mac.md](docs/local-mac.md)
 - Windows: [docs/local-windows.md](docs/local-windows.md)
-- Proxmox homelab (Docker, database, Cloudflare, backups): [docs/deploy-proxmox.md](docs/deploy-proxmox.md)
+- Proxmox homelab (Docker, database, migrations, backups): [docs/deploy-proxmox.md](docs/deploy-proxmox.md)
+- Cloudflare in front of the homelab (tunnel routes, Access, the Worker's token): [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md)

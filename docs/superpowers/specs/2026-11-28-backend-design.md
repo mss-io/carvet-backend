@@ -474,7 +474,7 @@ A [Bruno](https://www.usebruno.com/) collection in `bruno/` lets the team call e
   - search and vehicles (standalone): a gibberish query (empty list), a `year` filter, a too-short query (422), an unknown name (404);
   - pick and predict, a separate folder for the chained flow: `1. Search` (`toyta rav4`, Toyota RAV4 in the top 3), `2. Vehicles` for the picked name, `3. Predict` with its `vehicle_id`, passed through Bruno variables. Steps 2 and 3 stop with a clear message if step 1 has not run;
   - internal: `/internal/stats` and `/internal/dashboard` with the admin Host (404 without it).
-- **Smoke test:** `bru run --env local` (or `homelab` / `tunnel`) runs the whole collection and reports each test. `docs/deploy-proxmox.md` uses the `tunnel` run as the last step of the first deploy.
+- **Smoke test:** `bru run --env local` (or `homelab` / `tunnel`) runs the whole collection and reports each test. `docs/deploy-cloudflare.md` uses the `tunnel` run as its last check.
 
 ## 12. Security
 
@@ -524,8 +524,9 @@ Dockerfile  compose.yaml  .env.example  .python-version
 .github/workflows/ci.yml
 docs/superpowers/      # specs/ (this design), plans/ (implementation plan)
 docs/monitoring-log.md
-docs/deploy-proxmox.md # homelab runbook: VM + Docker, DB setup SQL, migrations, tunnel hostnames,
-                       # Access apps, backups, deploy, rollback (also ARTI409 maintenance evidence)
+docs/deploy-proxmox.md # homelab runbook: VM + Docker, DB setup SQL, migrations, deploy,
+                       # rollback, backups, monitoring (also ARTI409 maintenance evidence)
+docs/deploy-cloudflare.md # tunnel routes, Access apps, service token, Worker settings, checks
 docs/local-mac.md      # run and test the API on a Mac (section 14.1)
 docs/local-windows.md  # run and test the API on Windows (section 14.1)
 .gitattributes         # models/** binary, so Windows checkouts keep the hashed bytes
@@ -536,10 +537,11 @@ The root `main.py` scaffold is removed. The README is rewritten (no FastAPI Clou
 
 ### 14.1 Run guides
 
-Three guides, one per place the API runs. The README links all three.
+Four guides: one per place the API runs, plus the Cloudflare setup in front of the homelab. The README links all four.
 
 - `docs/local-mac.md` and `docs/local-windows.md`: run the API natively for development and testing, not Docker. Install Git and uv (on a Mac also `brew install libomp`; on Windows the Microsoft Visual C++ Redistributable if XGBoost cannot load its DLL). `uv sync --locked` installs Python 3.14 from `.python-version` and the locked packages. Then `uv run pytest`, then `uv run uvicorn app.main:app --reload` with `CARVET_ADMIN_HOST=localhost` set in the shell (the settings read environment variables only, no `.env` file). The DB stays disabled (`CARVET_DB_URL` empty), so `/health` shows `db: "disabled"` and the dashboard shows "Database not configured"; a short optional section explains pointing `CARVET_DB_URL` at an existing MySQL and running migrations. Each guide ends with the Bruno `local` run (section 11.1) and a troubleshooting list. Commands are written for that system's shell (zsh on Mac, PowerShell on Windows).
-- `docs/deploy-proxmox.md`: the homelab runbook (Docker on the Ubuntu VM, the existing MySQL CT, cloudflared and Access), previously `docs/deploy.md`.
+- `docs/deploy-proxmox.md`: the homelab runbook (Docker on the Ubuntu VM, the existing MySQL CT, migrations, deploy, rollback, backups, monitoring), previously `docs/deploy.md`.
+- `docs/deploy-cloudflare.md`: the Cloudflare side, done after the API runs on the VM. In this order: the `carvet-worker` service token; the Access app for `api.<domain>` (Service Auth, only that token); the Access app for `carvet-admin.<domain>` (Allow, team emails, one-time PIN); then the two tunnel routes to `http://<api-vm-ip>:8000` with HTTP Host Header left empty (Access apps first, so the API is never public). Then the Worker's secrets, `API_ORIGIN`, rate-limit bindings and custom domain; checks with and without the token; token rotation; troubleshooting.
 - Line endings: Git on Windows converts LF to CRLF by default, which would change the bytes of the hashed CSV files in `models/` and make startup fail closed. `.gitattributes` marks `models/** binary` so every checkout gets the exact committed bytes.
 
 Env vars: `CARVET_ENV` (`dev`|`prod`), `CARVET_MODEL_VERSION` (`v1`), `CARVET_DB_URL`
@@ -614,7 +616,7 @@ which only reaches the backend as a reviewed PR (and becomes a new version if it
 6. Show `warnings` and the `/meta` accuracy summary on each result.
 7. In the Worker, add the `ratelimits` binding (search/vehicles about 60/min, predict about 30/min per `CF-Connecting-IP`), the route allowlist, the 2 KB body limit, and 429s in the shared error shape. Turn on `observability`.
 
-### Cloudflare / homelab (one-time)
+### Cloudflare / homelab (one-time; steps in `docs/deploy-cloudflare.md` and `docs/deploy-proxmox.md`)
 - Tunnel: add public hostnames `api.<domain>` and `carvet-admin.<domain>` → `http://<api-vm-ip>:8000` on the existing cloudflared.
 - Access: a service-token application for `api.<domain>`, a team email application for `carvet-admin.<domain>`.
 - VM: Ubuntu + Docker. MySQL CT: database, users allowed only from the API VM, backup cron.
