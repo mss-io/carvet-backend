@@ -471,7 +471,8 @@ A [Bruno](https://www.usebruno.com/) collection in `bruno/` lets the team call e
 - **Requests**, one folder per area, each with a `tests` block that checks the status and the key fields:
   - health and meta: `/health`, `/meta`;
   - predict: the reference input (5.83 L/100 km, 134 g/km, no warnings), the `N` low-data and `E` note warnings, and 422 cases (`"toyota"` with hint `Toyota`, year 2027, an extra field, `"cylinders": true`, a `NaN` value);
-  - search and vehicles: `toyta rav4` (Toyota RAV4 in the top 3), a gibberish query (empty list), a `year` filter, then `/vehicles` for the picked name and a `/predict` with its `vehicle_id`, chained through Bruno variables;
+  - search and vehicles (standalone): a gibberish query (empty list), a `year` filter, a too-short query (422), an unknown name (404);
+  - pick and predict, a separate folder for the chained flow: `1. Search` (`toyta rav4`, Toyota RAV4 in the top 3), `2. Vehicles` for the picked name, `3. Predict` with its `vehicle_id`, passed through Bruno variables. Steps 2 and 3 stop with a clear message if step 1 has not run;
   - internal: `/internal/stats` and `/internal/dashboard` with the admin Host (404 without it).
 - **Smoke test:** `bru run --env local` (or `homelab` / `tunnel`) runs the whole collection and reports each test. `docs/deploy-proxmox.md` uses the `tunnel` run as the last step of the first deploy.
 

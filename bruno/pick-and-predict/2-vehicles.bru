@@ -1,7 +1,7 @@
 meta {
-  name: Vehicles for the picked name
+  name: 2. Vehicles for the picked name
   type: http
-  seq: 5
+  seq: 2
 }
 
 get {
@@ -10,8 +10,14 @@ get {
   auth: none
 }
 
+script:pre-request {
+  if (!bru.getVar("pickedMake")) {
+    throw new Error('Run "1. Search" in this folder first: it picks the vehicle.');
+  }
+}
+
 script:post-response {
-  // Remember the first variant for the predict request. Needs "Search typo" to run first.
+  // Remember the first variant for the predict request.
   const v = (res.body.results || [])[0];
   if (v) {
     bru.setVar("vehicle", JSON.stringify(v));

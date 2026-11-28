@@ -137,7 +137,7 @@ Smoke test of the whole API through the tunnel, from a machine where `bruno/.env
 
 ```bash
 cd bruno
-npx @usebruno/cli@4.4.0 run health-meta predict search-vehicles -r --env tunnel
+npx @usebruno/cli@4.4.0 run health-meta predict search-vehicles pick-and-predict -r --env tunnel
 ```
 
 Expected: every request and test passes. `/internal/*` is skipped because `carvet-admin.<domain>` needs an email login.

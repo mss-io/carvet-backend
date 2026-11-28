@@ -1,7 +1,7 @@
 meta {
-  name: Predict for the picked vehicle
+  name: 3. Predict the picked vehicle
   type: http
-  seq: 7
+  seq: 3
 }
 
 post {
@@ -11,7 +11,10 @@ post {
 }
 
 script:pre-request {
-  // Build the body from the variant saved by "Vehicles for the picked name".
+  // Build the body from the variant saved by "2. Vehicles for the picked name".
+  if (!bru.getVar("vehicle")) {
+    throw new Error('Run "1. Search" and "2. Vehicles" in this folder first: they pick the vehicle.');
+  }
   const v = JSON.parse(bru.getVar("vehicle"));
   req.setBody({
     model_year: v.model_year,
