@@ -1,7 +1,7 @@
 meta {
-  name: Predict 422 cylinders true
+  name: 4. Predict 422 miscased make
   type: http
-  seq: 7
+  seq: 4
 }
 
 post {
@@ -13,10 +13,10 @@ post {
 body:json {
   {
     "model_year": 2026,
-    "make": "Toyota",
+    "make": "toyota",
     "vehicle_class": "Sport utility vehicle: Small",
     "engine_size_l": 2.5,
-    "cylinders": true,
+    "cylinders": 4,
     "transmission": "AV",
     "fuel_type": "X"
   }
@@ -26,9 +26,11 @@ tests {
   test("status 422", function () {
     expect(res.status).to.equal(422);
   });
-  test("int_type on cylinders", function () {
+  test("unknown_category with hint", function () {
     const d = res.body.detail[0];
-    expect(d.loc).to.deep.equal(["body", "cylinders"]);
-    expect(d.type).to.equal("int_type");
+    expect(d.loc).to.deep.equal(["body", "make"]);
+    expect(d.type).to.equal("unknown_category");
+    expect(d.ctx.hint).to.equal("Toyota");
+    expect(d.msg).to.contain("Did you mean 'Toyota'?");
   });
 }

@@ -1,7 +1,7 @@
 meta {
-  name: Predict reference
+  name: 3. Predict note warning (fuel E)
   type: http
-  seq: 1
+  seq: 3
 }
 
 post {
@@ -18,7 +18,7 @@ body:json {
     "engine_size_l": 2.5,
     "cylinders": 4,
     "transmission": "AV",
-    "fuel_type": "X"
+    "fuel_type": "E"
   }
 }
 
@@ -26,10 +26,8 @@ tests {
   test("status 200", function () {
     expect(res.status).to.equal(200);
   });
-  test("reference values and no warnings", function () {
-    expect(res.body.fuel_l_100km).to.equal(5.83);
-    expect(res.body.co2_g_km).to.equal(134);
-    expect(res.body.model_version).to.equal("v1");
-    expect(res.body.warnings).to.deep.equal([]);
+  test("note warning on fuel_type", function () {
+    const w = res.body.warnings.find((x) => x.field === "fuel_type" && x.code === "note");
+    expect(w).to.not.equal(undefined);
   });
 }

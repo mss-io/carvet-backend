@@ -468,7 +468,7 @@ A [Bruno](https://www.usebruno.com/) collection in `bruno/` lets the team call e
   - `homelab`: straight to the VM over the home network (`http://<api-vm-ip>:8000`), with the `Host: carvet-admin.<domain>` header on `/internal/*` requests. This uses the LAN access accepted in section 12.
   - `tunnel`: `https://api.<domain>` with the `CF-Access-Client-Id` / `CF-Access-Client-Secret` headers of the Worker's service token. `/internal/*` is not available here, because `carvet-admin.<domain>` needs an email login.
 - **No secrets or real addresses in git:** the environment files only reference `{{process.env.NAME}}`. The values live in `bruno/.env` (git-ignored); `bruno/.env.example` lists the names with placeholders.
-- **Requests**, one folder per area, each with a `tests` block that checks the status and the key fields:
+- **Requests**, one folder per area, each with a `tests` block that checks the status and the key fields. Folder and request names start with a number (`1-health-meta` to `5-internal`, `1. ...` inside each folder, matching `seq`), so Bruno lists them in run order:
   - health and meta: `/health`, `/meta`;
   - predict: the reference input (5.83 L/100 km, 134 g/km, no warnings), the `N` low-data and `E` note warnings, and 422 cases (`"toyota"` with hint `Toyota`, year 2027, an extra field, `"cylinders": true`, a `NaN` value);
   - search and vehicles (standalone): a gibberish query (empty list), a `year` filter, a too-short query (422), an unknown name (404);

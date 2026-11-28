@@ -33,9 +33,9 @@ npx @usebruno/cli@4.4.0 run -r --env local
 |---|---|---|
 | `local` | `http://localhost:8000` | Run the API with `CARVET_ADMIN_HOST=localhost`. |
 | `homelab` | `HOMELAB_BASE_URL`, straight to the VM | `/internal/*` requests send `Host: ADMIN_HOST`, which must equal the server's `CARVET_ADMIN_HOST`. |
-| `tunnel` | `TUNNEL_BASE_URL` (`https://api.<domain>`) | Sends `CF-Access-Client-Id` and `CF-Access-Client-Secret` from `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` on every request. `/internal/*` is not reachable here, so run only the other folders: `npx @usebruno/cli@4.4.0 run health-meta predict search-vehicles pick-and-predict -r --env tunnel`. |
+| `tunnel` | `TUNNEL_BASE_URL` (`https://api.<domain>`) | Sends `CF-Access-Client-Id` and `CF-Access-Client-Secret` from `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` on every request. `/internal/*` is not reachable here, so run only the other folders: `npx @usebruno/cli@4.4.0 run 1-health-meta 2-predict 3-search-vehicles 4-pick-and-predict -r --env tunnel`. |
 
-The access headers are added by a pre-request script in `bruno/collection.bru`, only when both variables are set, so `local` and `homelab` send nothing extra. The `pick-and-predict` folder is the frontend's flow in 3 steps: `1. Search` finds a vehicle by name, `2. Vehicles` lists its exact variants, and `3. Predict` predicts the first variant. Each step saves what it picked in Bruno variables for the next one, so run them in order (running the folder does that). To try another vehicle, change the query and the `find(...)` line in step 1. Every other folder holds standalone requests.
+The access headers are added by a pre-request script in `bruno/collection.bru`, only when both variables are set, so `local` and `homelab` send nothing extra. The `4-pick-and-predict` folder is the frontend's flow in 3 steps: `1. Search` finds a vehicle by name, `2. Vehicles` lists its exact variants, and `3. Predict` predicts the first variant. Each step saves what it picked in Bruno variables for the next one, so run them in order (running the folder does that). To try another vehicle, change the query and the `find(...)` line in step 1. Every other folder holds standalone requests. Folders and requests start with a number, so Bruno lists them in the order they are meant to run.
 
 ## Run and deploy
 

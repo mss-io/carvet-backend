@@ -1,7 +1,7 @@
 meta {
-  name: Predict 422 year 2027
+  name: 6. Predict 422 extra field
   type: http
-  seq: 5
+  seq: 6
 }
 
 post {
@@ -12,13 +12,14 @@ post {
 
 body:json {
   {
-    "model_year": 2027,
+    "model_year": 2026,
     "make": "Toyota",
     "vehicle_class": "Sport utility vehicle: Small",
     "engine_size_l": 2.5,
     "cylinders": 4,
     "transmission": "AV",
-    "fuel_type": "X"
+    "fuel_type": "X",
+    "color": "red"
   }
 }
 
@@ -26,9 +27,9 @@ tests {
   test("status 422", function () {
     expect(res.status).to.equal(422);
   });
-  test("out_of_range on model_year", function () {
+  test("extra_forbidden on color", function () {
     const d = res.body.detail[0];
-    expect(d.loc).to.deep.equal(["body", "model_year"]);
-    expect(d.type).to.equal("out_of_range");
+    expect(d.loc).to.deep.equal(["body", "color"]);
+    expect(d.type).to.equal("extra_forbidden");
   });
 }

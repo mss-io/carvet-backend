@@ -1,7 +1,7 @@
 meta {
-  name: Predict note warning (fuel E)
+  name: 2. Predict low-data warning (fuel N)
   type: http
-  seq: 3
+  seq: 2
 }
 
 post {
@@ -18,7 +18,7 @@ body:json {
     "engine_size_l": 2.5,
     "cylinders": 4,
     "transmission": "AV",
-    "fuel_type": "E"
+    "fuel_type": "N"
   }
 }
 
@@ -26,8 +26,8 @@ tests {
   test("status 200", function () {
     expect(res.status).to.equal(200);
   });
-  test("note warning on fuel_type", function () {
-    const w = res.body.warnings.find((x) => x.field === "fuel_type" && x.code === "note");
+  test("low_data warning on fuel_type", function () {
+    const w = res.body.warnings.find((x) => x.field === "fuel_type" && x.code === "low_data");
     expect(w).to.not.equal(undefined);
   });
 }
