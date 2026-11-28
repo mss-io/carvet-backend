@@ -175,3 +175,23 @@ def test_lifespan_loop_flushes_and_purges(fake_models_dir, monkeypatch):
 
 def test_no_loop_when_disabled(client):
     assert client.app.state.recorder.status == "disabled"
+
+
+def test_disabled_db_keeps_minute_buckets_bounded(client):
+    m = client.app.state.metrics
+    assert m.discard_completed is True
+    for minute in range(30):
+        for route in ("predict", "health"):
+            m.observe(route, 200, 1.0, [], now=datetime(2026, 1, 1, 10, minute, 5, tzinfo=UTC))
+    assert len({k[0] for k in m._minutes}) <= 2
+    assert m.snapshot()["routes"]["predict"]["count"] == 30
+
+
+def test_internal_gated_before_routing(fake_models_dir):
+    s = Settings(models_dir=fake_models_dir, db_url="", admin_host=ADMIN)
+    with TestClient(create_app(s), headers={"host": "api.test"}) as c:
+        for r in (c.post("/internal/stats"), c.get("/internal/stats/"), c.get("/internal/nothing")):
+            assert r.status_code == 404
+            assert r.json()["detail"][0]["type"] == "not_found"
+    with TestClient(create_app(s)) as c:
+        assert c.get("/internal/stats", headers={"host": ADMIN.upper()}).status_code == 200

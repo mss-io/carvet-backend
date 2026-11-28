@@ -18,6 +18,7 @@ from app.errors import error_response, register_error_handlers
 from app.metrics import KNOWN_ROUTES, Metrics, flush_loop
 from app.model_store import load_bundle
 from app.recording import NullRecorder
+from app.routes.internal import is_admin_host
 from app.routes import health, internal, meta, predict, search
 from app.search import SearchIndex, load_vehicles, validate_vehicle_rows
 
@@ -86,6 +87,28 @@ class MetricsMiddleware:
             return
         start = time.perf_counter()
         status: int | None = None
+        if scope["path"].lower().startswith("/internal"):
+            # Gate the whole prefix before routing so wrong methods/redirects cannot reveal the route.
+            host = dict(scope["headers"]).get(b"host", b"").decode("latin-1")
+            if not is_admin_host(scope["app"].state.settings.admin_host, host):
+                scope.setdefault("state", {})["error_codes"] = ["not_found"]
+                response = error_response(
+                    404, [{"loc": [], "msg": "Not found.", "type": "not_found"}]
+                )
+                original_send = send
+
+                async def send(message: Message) -> None:  # noqa: F811
+                    nonlocal status
+                    if message["type"] == "http.response.start":
+                        status = message["status"]
+                    await original_send(message)
+
+                try:
+                    await response(scope, receive, send)
+                finally:
+                    if status is not None:
+                        self._record(scope, status, (time.perf_counter() - start) * 1000)
+                return
 
         async def send_wrapper(message: Message) -> None:
             nonlocal status
@@ -148,6 +171,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         flusher = None
         if recorder.status != "disabled":
             flusher = asyncio.create_task(flush_loop(app))
+        else:
+            # No flush loop: completed minute buckets would never be drained, so discard them.
+            # Totals for /internal/stats are unaffected.
+            app.state.metrics.discard_completed = True
         try:
             yield
         finally:

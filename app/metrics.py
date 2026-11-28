@@ -66,6 +66,9 @@ class Metrics:
         self._since = datetime.now(UTC)
         self._totals: dict[str, _Bucket] = {}
         self._minutes: dict[tuple[datetime, str], _Bucket] = {}
+        # Set when nothing flushes (DB disabled): completed minutes are dropped on observe, so
+        # _minutes stays bounded. Totals are kept either way.
+        self.discard_completed = False
 
     def observe(
         self,
@@ -79,6 +82,9 @@ class Metrics:
         with self._lock:
             self._totals.setdefault(route, _Bucket()).add(status, latency_ms, error_codes)
             self._minutes.setdefault((minute, route), _Bucket()).add(status, latency_ms, error_codes)
+            if self.discard_completed:
+                for key in [k for k in self._minutes if k[0] < minute]:
+                    del self._minutes[key]
 
     def snapshot(self) -> dict:
         with self._lock:

@@ -42,7 +42,10 @@ class FieldError:
     @property
     def code(self) -> str:
         if self.field == "model_year" and self.type == "out_of_range" and self.ctx:
-            return f"{self.field}:{self.type}:{self.ctx['value']}"
+            value = self.ctx["value"]
+            # Bounded cardinality: any int passes pydantic, so far-out years share one code.
+            shown = value if isinstance(value, int) and 1900 <= value <= 2100 else "other"
+            return f"{self.field}:{self.type}:{shown}"
         return f"{self.field}:{self.type}"
 
 

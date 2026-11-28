@@ -208,3 +208,10 @@ def test_no_warning_codes_is_none(client, valid, capture_recorder):
 def test_rejected_input_not_recorded(client, valid, capture_recorder):
     client.post("/predict", json={**valid, "make": "Tesla"})
     assert capture_recorder == []
+
+
+def test_far_out_year_code_is_bounded(client, valid):
+    r = client.post("/predict", json={**valid, "model_year": 99999999})
+    assert r.status_code == 422
+    codes = client.app.state.metrics.snapshot()["routes"]["predict"]["error_codes"]
+    assert codes == {"model_year:out_of_range:other": 1}
