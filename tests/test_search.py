@@ -242,3 +242,55 @@ def test_load_vehicles_hashes_parsed_bytes(fake_models_dir):
     assert len(rows) == len(path.read_text().splitlines()) - 1
     with pytest.raises(ModelIntegrityError, match="sha256"):
         load_vehicles(path, "0" * 64)
+
+
+# Fix round 1: bounded normalized query length and search cost.
+
+@pytest.mark.parametrize("q", ["ﷺ" * 50, "㍿" * 50], ids=["fdfa_x50", "337f_x50"])
+def test_expanding_query_is_bounded(client, capture_recorder, q):
+    from app.search import MAX_QUERY, prepare_query
+
+    assert len(normalize(q)) > MAX_QUERY  # NFKD really expands these
+    assert len(prepare_query(q)) <= MAX_QUERY
+    assert client.get("/search", params={"q": q}).status_code == 200
+    assert all(len(m[0]) <= MAX_QUERY for m in client.app.state.recorder.misses)
+
+
+def test_prepare_query_normalizes_and_aliases_once():
+    from app.search import prepare_query
+
+    assert prepare_query("  Chevy  Silver-ado ") == "chevrolet silverado"
+    assert prepare_query("x" * 49 + " y") == "x" * 49  # truncated, trailing space dropped
+
+
+@pytest.mark.parametrize("q,kw", [
+    ("rav4", {"make": "Toyota"}), ("rav4", {"year": 2005}), ("toyta", {"make": "Toyota", "year": 2020}),
+    ("crv", {"year": 2026}), ("silverado", {"make": "Chevrolet", "year": 2012})])
+def test_filtered_search_matches_unfiltered(bundle, client, q, kw):
+    from app.search import SearchIndex
+
+    index = SearchIndex(client.app.state.search.rows)
+    filtered, f_best = index.search(q, **kw)
+    unfiltered, _ = SearchIndex(index.rows).search(q)
+    keep = [h for h in unfiltered
+            if ("make" not in kw or h.make == kw["make"]) and ("year" not in kw or kw["year"] in h.years)]
+    assert filtered == keep
+    assert f_best is None or f_best >= max((h.score for h in filtered), default=0)
+
+
+def test_repeated_query_is_cached_and_equal(client):
+    index = client.app.state.search
+    first = index.search("toyta rav4", year=2020)
+    hits = index.cache_info().hits
+    second = index.search("toyta rav4", year=2020)
+    assert second == first and index.cache_info().hits == hits + 1
+    second[0][0].years.append(1900)  # callers cannot corrupt the cache
+    assert index.search("toyta rav4", year=2020) == first
+
+
+def test_unknown_filters_do_not_grow_cache(client):
+    index = client.app.state.search
+    before = index.cache_info().currsize
+    assert index.search("rav4", make="x" * 5000) == ([], None)
+    assert index.search("rav4", year=1800) == ([], None)
+    assert index.cache_info().currsize == before

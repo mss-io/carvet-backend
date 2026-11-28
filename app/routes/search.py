@@ -3,8 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 
-from app.search import MAX_LIMIT, normalize
-from app.search_aliases import apply_aliases
+from app.search import MAX_LIMIT, prepare_query
 
 router = APIRouter()
 
@@ -28,10 +27,10 @@ def search(
             "type": "query_length",
             "ctx": {"min": MIN_QUERY, "max": MAX_QUERY},
         }])
-    hits, best = request.app.state.search.search(query, year=year, make=make, limit=limit)
-    normalized = normalize(apply_aliases(normalize(query)))
-    if not hits and normalized:
-        background_tasks.add_task(request.app.state.recorder.record_search_miss, normalized, best)
+    prepared = prepare_query(query)  # normalized, aliased and bounded once, used for both paths
+    hits, best = request.app.state.search.search_prepared(prepared, year=year, make=make, limit=limit)
+    if not hits and prepared:
+        background_tasks.add_task(request.app.state.recorder.record_search_miss, prepared, best)
     return {
         "query": query,
         "results": [

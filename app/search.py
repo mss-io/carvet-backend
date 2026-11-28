@@ -9,7 +9,9 @@ import io
 import math
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +24,8 @@ from app.validation import PredictRequest, check_inputs
 
 MIN_SCORE = 70.0
 MAX_LIMIT = 10
+MAX_QUERY = 50  # cap on the prepared (normalized, aliased) query; NFKD can expand text
+CACHE_SIZE = 1024
 
 COLUMNS = [
     "vehicle_id", "Model year", "Make", "Model", "Vehicle class", "Engine size (L)",
@@ -139,6 +143,16 @@ def compact(text: str) -> str:
     return normalize(text).replace(" ", "")
 
 
+def prepare_query(q: str) -> str:
+    """Normalize, apply aliases, normalize the alias output, and truncate to MAX_QUERY.
+
+    Truncation rather than rejection: the raw length already passed the 2-50 check, and a
+    user typing a 50-character name that NFKD-expands should still get an answer. The
+    first MAX_QUERY characters carry all the matching signal for names in this dataset.
+    """
+    return normalize(apply_aliases(normalize(q)))[:MAX_QUERY].rstrip()
+
+
 @dataclass
 class NameHit:
     make: str
@@ -174,26 +188,64 @@ class SearchIndex:
         for e in self._entries:
             full = f"{e.make} {e.model}"
             self._choices += [normalize(full), normalize(e.model), compact(full), compact(e.model)]
+        self._by_make: dict[str, list[int]] = {}
+        self._by_year: dict[int, set[int]] = {}
+        for i, e in enumerate(self._entries):
+            self._by_make.setdefault(e.make, []).append(i)
+            for y in e.years:
+                self._by_year.setdefault(y, set()).add(i)
+        # Bounded per-instance cache; values are immutable tuples and copied on the way out.
+        self._cached = lru_cache(maxsize=CACHE_SIZE)(self._search_prepared)
+        self.cache_info = self._cached.cache_info
 
     def search(
         self, q: str, year: int | None = None, make: str | None = None, limit: int = MAX_LIMIT
     ) -> tuple[list[NameHit], float | None]:
-        """Return (hits at or above MIN_SCORE, best score seen even if below it)."""
-        query = normalize(apply_aliases(normalize(q)))
-        candidates = [
-            i for i, e in enumerate(self._entries)
-            if (make is None or e.make == make) and (year is None or year in e.years)
-        ]
-        if not query or not candidates:
-            return [], None
+        """Raw query in; see search_prepared."""
+        return self.search_prepared(prepare_query(q), year=year, make=make, limit=limit)
+
+    def search_prepared(
+        self, query: str, year: int | None = None, make: str | None = None, limit: int = MAX_LIMIT
+    ) -> tuple[list[NameHit], float | None]:
+        """Return (hits at or above MIN_SCORE, best score seen even if below it).
+
+        ``query`` must come from prepare_query, so it is already normalized and bounded.
+        """
+        if (make is not None and make not in self._by_make) or (year is not None and year not in self._by_year):
+            return [], None  # unknown filter values never reach (or grow) the cache
+        hits, best = self._cached(query[:MAX_QUERY], year, make, limit)
+        return [NameHit(h.make, h.model, h.score, list(h.years)) for h in hits], best
+
+    def _candidates(self, year: int | None, make: str | None) -> list[int] | None:
+        """Entry indices passing the filters, or None meaning all entries."""
+        if year is None and make is None:
+            return None
+        found: Sequence[int] = self._by_make[make] if make is not None else range(len(self._entries))
+        if year is not None:
+            in_year = self._by_year.get(year, set())
+            found = [i for i in found if i in in_year]
+        return list(found)
+
+    def _search_prepared(
+        self, query: str, year: int | None, make: str | None, limit: int
+    ) -> tuple[tuple[NameHit, ...], float | None]:
+        candidates = self._candidates(year, make)
+        if not query or candidates == []:
+            return (), None
+        if candidates is None:
+            candidates = list(range(len(self._entries)))
+            choices = self._choices
+        else:  # score only the filtered subset
+            n = self._FORMS
+            choices = [c for i in candidates for c in self._choices[i * n:(i + 1) * n]]
         queries = [query, query.replace(" ", "")]
-        matrix = process.cdist(queries, self._choices, scorer=fuzz.WRatio, dtype=np.float32, workers=1)
-        per_entry = matrix.max(axis=0).reshape(len(self._entries), self._FORMS).max(axis=1)
-        scored = [(float(per_entry[i]), self._entries[i]) for i in candidates]
+        matrix = process.cdist(queries, choices, scorer=fuzz.WRatio, dtype=np.float32, workers=1)
+        per_entry = matrix.max(axis=0).reshape(len(candidates), self._FORMS).max(axis=1)
+        scored = [(float(s), self._entries[i]) for s, i in zip(per_entry, candidates, strict=True)]
         best = max(s for s, _ in scored)
         scored = [(s, e) for s, e in scored if s >= MIN_SCORE]
         scored.sort(key=lambda se: (-se[0], -se[1].years[-1], se[1].make, se[1].model))
-        hits = [NameHit(e.make, e.model, round(s, 1), list(e.years)) for s, e in scored[:limit]]
+        hits = tuple(NameHit(e.make, e.model, round(s, 1), list(e.years)) for s, e in scored[:limit])
         return hits, round(best, 1)
 
     def variants(self, make: str, model: str, year: int) -> list[VehicleRow] | None:
