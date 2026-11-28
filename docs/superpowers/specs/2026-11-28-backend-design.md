@@ -88,7 +88,7 @@ Browser ──▶ carvet.<domain>/api/*                   frontend Worker script
                strips "/api", adds CF-Access-Client-Id / -Secret
                      │
                      ▼
-            api.<domain>  (Cloudflare Access: service-token policy)
+            carvet-api.<domain>  (Cloudflare Access: service-token policy)
                      │  existing Cloudflare Tunnel (existing cloudflared host)
                      ▼
             Ubuntu VM: Docker Compose, container "api" (FastAPI, port 8000)
@@ -466,7 +466,7 @@ A [Bruno](https://www.usebruno.com/) collection in `bruno/` lets the team call e
 - **Environments** (`bruno/environments/`):
   - `local`: `http://localhost:8000`, for a dev server or `docker compose up` on your own machine. The admin host is `localhost`, so run the API with `CARVET_ADMIN_HOST=localhost`.
   - `homelab`: straight to the VM over the home network (`http://<api-vm-ip>:8000`), with the `Host: carvet-admin.<domain>` header on `/internal/*` requests. This uses the LAN access accepted in section 12.
-  - `tunnel`: `https://api.<domain>` with the `CF-Access-Client-Id` / `CF-Access-Client-Secret` headers of the Worker's service token. `/internal/*` is not available here, because `carvet-admin.<domain>` needs an email login.
+  - `tunnel`: `https://carvet-api.<domain>` with the `CF-Access-Client-Id` / `CF-Access-Client-Secret` headers of the Worker's service token. `/internal/*` is not available here, because `carvet-admin.<domain>` needs an email login.
 - **No secrets or real addresses in git:** the environment files only reference `{{process.env.NAME}}`. The values live in `bruno/.env` (git-ignored); `bruno/.env.example` lists the names with placeholders.
 - **Requests**, one folder per area, each with a `tests` block that checks the status and the key fields. Folder and request names start with a number (`1-health-meta` to `5-internal`, `1. ...` inside each folder, matching `seq`), so Bruno lists them in run order:
   - health and meta: `/health`, `/meta`;
@@ -478,7 +478,7 @@ A [Bruno](https://www.usebruno.com/) collection in `bruno/` lets the team call e
 
 ## 12. Security
 
-- No public exposure: Cloudflare Access (service token) on `api.<domain>` and a team email policy on `carvet-admin.<domain>`. The VM and the MySQL CT have no firewall. MySQL accepts the Carvet users only from the API VM's address, with passwords. No JWT verification inside FastAPI.
+- No public exposure: Cloudflare Access (service token) on `carvet-api.<domain>` and a team email policy on `carvet-admin.<domain>`. The VM and the MySQL CT have no firewall. MySQL accepts the Carvet users only from the API VM's address, with passwords. No JWT verification inside FastAPI.
 - Accepted risk: anyone on the home network can reach port 8000 directly. They skip Cloudflare Access and the Worker's rate limit, and can open `/internal/*` by sending `Host: carvet-admin.<domain>`. The dashboard and stats hold only counts, error codes and normalized search misses, no personal data. If this changes, verify the Access JWT (`Cf-Access-Jwt-Assertion`) on `/internal/*`.
 - Worker: a route allowlist (section 7.1), rate limits via the Workers rate-limit binding keyed on `CF-Connecting-IP` (about 60/min for search and vehicles, 30/min for predict), and a 2 KB body limit. The backend also enforces the 2 KB limit.
 - Model loading: hash before load, versions checked, never from a request (section 6.4).
@@ -541,7 +541,7 @@ Four guides: one per place the API runs, plus the Cloudflare setup in front of t
 
 - `docs/local-mac.md` and `docs/local-windows.md`: run the API natively for development and testing, not Docker. Install Git and uv (on a Mac also `brew install libomp`; on Windows the Microsoft Visual C++ Redistributable if XGBoost cannot load its DLL). `uv sync --locked` installs Python 3.14 from `.python-version` and the locked packages. Then `uv run pytest`, then `uv run uvicorn app.main:app --reload` with `CARVET_ADMIN_HOST=localhost` set in the shell (the settings read environment variables only, no `.env` file). The DB stays disabled (`CARVET_DB_URL` empty), so `/health` shows `db: "disabled"` and the dashboard shows "Database not configured"; a short optional section explains pointing `CARVET_DB_URL` at an existing MySQL and running migrations. Each guide ends with the Bruno `local` run (section 11.1) and a troubleshooting list. Commands are written for that system's shell (zsh on Mac, PowerShell on Windows).
 - `docs/deploy-proxmox.md`: the homelab runbook (Docker on the Ubuntu VM, the existing MySQL CT, migrations, deploy, rollback, backups, monitoring), previously `docs/deploy.md`.
-- `docs/deploy-cloudflare.md`: the Cloudflare side, done after the API runs on the VM. In this order: the `carvet-worker` service token; the Access app for `api.<domain>` (Service Auth, only that token); the Access app for `carvet-admin.<domain>` (Allow, team emails, one-time PIN); then the two tunnel routes to `http://<api-vm-ip>:8000` with HTTP Host Header left empty (Access apps first, so the API is never public). Then the Worker's secrets, `API_ORIGIN`, rate-limit bindings and custom domain; checks with and without the token; token rotation; troubleshooting.
+- `docs/deploy-cloudflare.md`: the Cloudflare side, done after the API runs on the VM. In this order: the `carvet-worker` service token; the Access app for `carvet-api.<domain>` (Service Auth, only that token); the Access app for `carvet-admin.<domain>` (Allow, team emails, one-time PIN); then the two tunnel routes to `http://<api-vm-ip>:8000` with HTTP Host Header left empty (Access apps first, so the API is never public). Then the Worker's secrets, `API_ORIGIN`, rate-limit bindings and custom domain; checks with and without the token; token rotation; troubleshooting.
 - Line endings: Git on Windows converts LF to CRLF by default, which would change the bytes of the hashed CSV files in `models/` and make startup fail closed. `.gitattributes` marks `models/** binary` so every checkout gets the exact committed bytes.
 
 Env vars: `CARVET_ENV` (`dev`|`prod`), `CARVET_MODEL_VERSION` (`v1`), `CARVET_DB_URL`
@@ -612,13 +612,13 @@ which only reaches the backend as a reviewed PR (and becomes a new version if it
 2. Load the predict dropdowns and ranges from `GET /api/meta` instead of `stats.json`.
 3. Call `POST /api/predict` with snake_case fields, use `fuel_l_100km` / `co2_g_km`, and handle 422 `detail` errors per field (show the hint).
 4. Two-step car picker: search box (`/api/search`, 250 ms debounce, ≥2 characters, stale responses dropped) → pick a name → pick a year and variant (`/api/vehicles`) → prefill the form and remember `vehicle_id`, sending it with predict. Show "official vs predicted" when available.
-5. Add `worker/index.ts` and in `wrangler.jsonc` add `main`, an `ASSETS` binding, `run_worker_first: ["/api/*"]`. The Worker forwards allowlisted routes to `API_ORIGIN` (a `vars` entry, `https://api.<domain>`) with the Access service-token headers `ACCESS_CLIENT_ID` / `ACCESS_CLIENT_SECRET` (stored via `wrangler secret put`).
+5. Add `worker/index.ts` and in `wrangler.jsonc` add `main`, an `ASSETS` binding, `run_worker_first: ["/api/*"]`. The Worker forwards allowlisted routes to `API_ORIGIN` (a `vars` entry, `https://carvet-api.<domain>`) with the Access service-token headers `ACCESS_CLIENT_ID` / `ACCESS_CLIENT_SECRET` (stored via `wrangler secret put`).
 6. Show `warnings` and the `/meta` accuracy summary on each result.
 7. In the Worker, add the `ratelimits` binding (search/vehicles about 60/min, predict about 30/min per `CF-Connecting-IP`), the route allowlist, the 2 KB body limit, and 429s in the shared error shape. Turn on `observability`.
 
 ### Cloudflare / homelab (one-time; steps in `docs/deploy-cloudflare.md` and `docs/deploy-proxmox.md`)
-- Tunnel: add public hostnames `api.<domain>` and `carvet-admin.<domain>` → `http://<api-vm-ip>:8000` on the existing cloudflared.
-- Access: a service-token application for `api.<domain>`, a team email application for `carvet-admin.<domain>`.
+- Tunnel: add public hostnames `carvet-api.<domain>` and `carvet-admin.<domain>` → `http://<api-vm-ip>:8000` on the existing cloudflared.
+- Access: a service-token application for `carvet-api.<domain>`, a team email application for `carvet-admin.<domain>`.
 - VM: Ubuntu + Docker. MySQL CT: database, users allowed only from the API VM, backup cron.
 
 ## 16. Left to the builder

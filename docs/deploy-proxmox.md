@@ -13,7 +13,7 @@ Browser ──▶ carvet.<domain>/api/*                   frontend Worker script
                strips "/api", adds CF-Access-Client-Id / -Secret
                      │
                      ▼
-            api.<domain>  (Cloudflare Access: service-token policy)
+            carvet-api.<domain>  (Cloudflare Access: service-token policy)
                      │  existing Cloudflare Tunnel (existing cloudflared host)
                      ▼
             Ubuntu VM: Docker Compose, container "api" (FastAPI, port 8000)

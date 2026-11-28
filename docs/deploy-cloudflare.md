@@ -10,7 +10,7 @@ Dashboard names below match the Cloudflare dashboard at the time of writing. If 
 Browser ──▶ carvet.<domain>          frontend Worker (static site + /api/* proxy)
                │  adds CF-Access-Client-Id / -Secret (service token)
                ▼
-            api.<domain>             Access app 1: Service Auth, only the Worker's token
+            carvet-api.<domain>      Access app 1: Service Auth, only the Worker's token
                │
 Team ───▶   carvet-admin.<domain>    Access app 2: Allow, team emails (email login)
                │
@@ -19,8 +19,8 @@ Team ───▶   carvet-admin.<domain>    Access app 2: Allow, team emails (e
 
 | Piece | Where | Why |
 |---|---|---|
-| Service token `carvet-worker` | Zero Trust > Access controls > Service credentials | The Worker's login for `api.<domain>`. Machines use it instead of a person |
-| Access app "Carvet API" | `api.<domain>` | Lets in requests that carry the Worker's token, and nothing else |
+| Service token `carvet-worker` | Zero Trust > Access controls > Service credentials | The Worker's login for `carvet-api.<domain>`. Machines use it instead of a person |
+| Access app "Carvet API" | `carvet-api.<domain>` | Lets in requests that carry the Worker's token, and nothing else |
 | Access app "Carvet admin" | `carvet-admin.<domain>` | Lets your team open the dashboard after an email login |
 | Two tunnel routes | your existing tunnel | Send both hostnames to the same API, with the original `Host` header |
 | Worker secrets and vars | frontend repo (`wrangler`) | Tell the Worker where the API is and which token to send |
@@ -43,11 +43,11 @@ Team ───▶   carvet-admin.<domain>    Access app 2: Allow, team emails (e
 
 Service tokens do not use a user seat.
 
-## 2. Access app for `api.<domain>`
+## 2. Access app for `carvet-api.<domain>`
 
 1. Go to **Zero Trust > Access controls > Applications**, select **Add an application**, then **Self-hosted**.
 2. **Application name:** `Carvet API`.
-3. **Public hostname:** subdomain `api`, domain `<domain>`, path empty.
+3. **Public hostname:** subdomain `carvet-api`, domain `<domain>`, path empty.
 4. Add one policy:
 
    | Field | Value |
@@ -89,7 +89,7 @@ Seats on the free plan:
 
    | Field | Value |
    |---|---|
-   | Subdomain | `api` |
+   | Subdomain | `carvet-api` |
    | Domain | `<domain>` |
    | Path | empty |
    | Service URL | `http://<api-vm-ip>:8000` |
@@ -99,13 +99,13 @@ Seats on the free plan:
 
 Cloudflare creates the DNS records (`CNAME` to the tunnel) for both hostnames. Use one-level subdomains as above: a multi-level one such as `api.carvet.<domain>` needs an extra certificate.
 
-The API only serves `/internal/*` when the `Host` header equals `CARVET_ADMIN_HOST`. Through `api.<domain>` the same path answers 404.
+The API only serves `/internal/*` when the `Host` header equals `CARVET_ADMIN_HOST`. Through `carvet-api.<domain>` the same path answers 404.
 
 If the API runs in Kubernetes instead of on the VM, the Service URL is the address cloudflared can reach: the cluster Service (`http://<service>.<namespace>.svc:<port>`) when cloudflared runs in the cluster, otherwise a NodePort or LoadBalancer address.
 
 ## 5. Worker settings (frontend repo)
 
-The Worker is the only client of `api.<domain>`. Its code lives in the frontend repo (spec section 15); these are the Cloudflare settings it needs.
+The Worker is the only client of `carvet-api.<domain>`. Its code lives in the frontend repo (spec section 15); these are the Cloudflare settings it needs.
 
 Secrets, from the frontend repo folder (paste the values from step 1 when asked):
 
@@ -121,7 +121,7 @@ In `wrangler.jsonc`:
   "main": "worker/index.ts",
   "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "routes": [{ "pattern": "carvet.<domain>", "custom_domain": true }],
-  "vars": { "API_ORIGIN": "https://api.<domain>" },
+  "vars": { "API_ORIGIN": "https://carvet-api.<domain>" },
   "ratelimits": [
     { "name": "SEARCH_LIMITER",  "namespace_id": "<unique-number-1>", "simple": { "limit": 60, "period": 60 } },
     { "name": "PREDICT_LIMITER", "namespace_id": "<unique-number-2>", "simple": { "limit": 30, "period": 60 } }
@@ -143,16 +143,16 @@ From any machine:
 
 ```bash
 # Without the token, Access stops the request (a redirect to the login page or 403), never API JSON:
-curl -s -o /dev/null -w "%{http_code}\n" https://api.<domain>/health
+curl -s -o /dev/null -w "%{http_code}\n" https://carvet-api.<domain>/health
 
 # With the token, the API answers:
 curl -s -H "CF-Access-Client-Id: <client-id>" -H "CF-Access-Client-Secret: <client-secret>" \
-  https://api.<domain>/health
+  https://carvet-api.<domain>/health
 # expected: "status":"ok", "model_sha256_ok":true, "db":"ok"
 
-# The admin pages are not reachable through api.<domain>, even with the token:
+# The admin pages are not reachable through carvet-api.<domain>, even with the token:
 curl -s -o /dev/null -w "%{http_code}\n" -H "CF-Access-Client-Id: <client-id>" \
-  -H "CF-Access-Client-Secret: <client-secret>" https://api.<domain>/internal/stats
+  -H "CF-Access-Client-Secret: <client-secret>" https://carvet-api.<domain>/internal/stats
 # expected: 404
 ```
 
