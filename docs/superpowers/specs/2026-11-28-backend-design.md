@@ -458,6 +458,23 @@ pytest, run with `uv run pytest`. GitHub Actions (`.github/workflows/ci.yml`) ru
 - **Resilience:** with `CARVET_DB_URL` pointing at an unreachable host, `/predict` still returns 200 and `/health` shows `db: "down"`.
 - **Prod config:** with `CARVET_ENV=prod`, `/docs` and `/openapi.json` return 404. `/internal/*` with the wrong Host returns 404.
 
+### 11.1 Manual API testing with Bruno
+
+A [Bruno](https://www.usebruno.com/) collection in `bruno/` lets the team call every endpoint by hand against a running API, before and while the frontend is wired up. It does not replace pytest, which stays the gate in CI. The collection is not run in CI (it needs a running server, and pytest already covers the same cases).
+
+- **Format:** classic `.bru` files with `bruno.json` at the collection root, so both the Bruno app and the Bruno CLI (`@usebruno/cli`, exact version pinned in the README) can open it.
+- **Environments** (`bruno/environments/`):
+  - `local`: `http://localhost:8000`, for a dev server or `docker compose up` on your own machine. The admin host is `localhost`, so run the API with `CARVET_ADMIN_HOST=localhost`.
+  - `homelab`: straight to the VM over the home network (`http://<api-vm-ip>:8000`), with the `Host: carvet-admin.<domain>` header on `/internal/*` requests. This uses the LAN access accepted in section 12.
+  - `tunnel`: `https://api.<domain>` with the `CF-Access-Client-Id` / `CF-Access-Client-Secret` headers of the Worker's service token. `/internal/*` is not available here, because `carvet-admin.<domain>` needs an email login.
+- **No secrets or real addresses in git:** the environment files only reference `{{process.env.NAME}}`. The values live in `bruno/.env` (git-ignored); `bruno/.env.example` lists the names with placeholders.
+- **Requests**, one folder per area, each with a `tests` block that checks the status and the key fields:
+  - health and meta: `/health`, `/meta`;
+  - predict: the reference input (5.83 L/100 km, 134 g/km, no warnings), the `N` low-data and `E` note warnings, and 422 cases (`"toyota"` with hint `Toyota`, year 2027, an extra field, `"cylinders": true`, a `NaN` value);
+  - search and vehicles: `toyta rav4` (Toyota RAV4 in the top 3), a gibberish query (empty list), a `year` filter, then `/vehicles` for the picked name and a `/predict` with its `vehicle_id`, chained through Bruno variables;
+  - internal: `/internal/stats` and `/internal/dashboard` with the admin Host (404 without it).
+- **Smoke test:** `bru run --env local` (or `homelab` / `tunnel`) runs the whole collection and reports each test. `docs/deploy.md` uses the `tunnel` run as the last step of the first deploy.
+
 ## 12. Security
 
 - No public exposure: Cloudflare Access (service token) on `api.<domain>` and a team email policy on `carvet-admin.<domain>`. The VM and the MySQL CT have no firewall. MySQL accepts the Carvet users only from the API VM's address, with passwords. No JWT verification inside FastAPI.
@@ -508,6 +525,7 @@ docs/superpowers/      # specs/ (this design), plans/ (implementation plan)
 docs/monitoring-log.md
 docs/deploy.md         # runbook: VM + Docker, DB setup SQL, migrations, tunnel hostnames,
                        # Access apps, backups, deploy, rollback (also ARTI409 maintenance evidence)
+bruno/                 # Bruno collection for manual API testing (section 11.1); bruno/.env is git-ignored
 ```
 
 The root `main.py` scaffold is removed. The README is rewritten (no FastAPI Cloud).
