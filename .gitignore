@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+wheels/
+
+# Virtual environments (uv)
+.venv/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Secrets and local config (.env.example stays tracked)
+.env
+.env.*
+!.env.example
+
+# Local database dumps (backups belong on backup storage, not in git)
+*.sql.gz
+dumps/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+
+# Note: models/ is intentionally tracked (see docs/backend-design.md, section 6.1)
