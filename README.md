@@ -1,31 +1,11 @@
 # carvet-backend
 
-A project created with FastAPI CLI.
-
-## Quick Start
-
-### Start the development server
+FastAPI backend for Carvet, a SAIT course project that serves an XGBoost fuel-consumption model.
 
 ```bash
-uv run fastapi dev
+uv sync
+uv run pytest
+uv run fastapi dev app/main.py
 ```
 
-Visit http://localhost:8000
-
-### Deploy to FastAPI Cloud
-
-Sign up and log in at https://fastapicloud.com, then deploy with:
-
-```bash
-uv run fastapi deploy
-```
-
-## Project Structure
-
-- `main.py` - Your FastAPI application
-- `pyproject.toml` - Project dependencies
-
-## Learn More
-
-- [FastAPI Documentation](https://fastapi.tiangolo.com)
-- [FastAPI Cloud](https://fastapicloud.com)
+Design: [docs/backend-design.md](docs/backend-design.md)
