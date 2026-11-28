@@ -1,0 +1,29 @@
+import shutil
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.main import create_app
+from tests.fake_models import build_fake_models
+
+
+@pytest.fixture(scope="session")
+def _fake_models_cache(tmp_path_factory):
+    return build_fake_models(tmp_path_factory.mktemp("fake_models_cache"))
+
+
+@pytest.fixture
+def fake_models_dir(_fake_models_cache, tmp_path):
+    return shutil.copytree(_fake_models_cache, tmp_path / "models")
+
+
+@pytest.fixture
+def settings(fake_models_dir):
+    return Settings(models_dir=fake_models_dir, db_url="")
+
+
+@pytest.fixture
+def client(settings):
+    with TestClient(create_app(settings)) as c:
+        yield c
