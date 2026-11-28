@@ -1,7 +1,16 @@
-"""Apply migrations/NNN_*.sql in order. Reads CARVET_MIGRATE_DB_URL from the environment only
-(never .env). Usage: CARVET_MIGRATE_DB_URL=mysql+pymysql://admin:...@host/carvet python scripts/migrate.py
+"""Apply migrations/NNN_*.sql in order, recording each one in schema_migrations.
+
+Run it in a terminal and answer the questions:
+
+    python scripts/migrate.py
+
+It asks for the MySQL host, port, database, admin user and password (hidden), lists the
+migrations that are not applied yet, and applies them only after you confirm. Nothing is
+read from .env. For scripted runs, CARVET_MIGRATE_DB_URL (a full SQLAlchemy URL) skips the
+questions and the confirmation.
 """
 
+import getpass
 import os
 import re
 import sys
@@ -9,6 +18,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.engine import URL
+from sqlalchemy.exc import SQLAlchemyError
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
 _NAME = re.compile(r"^\d{3}_.+\.sql$")
@@ -19,16 +30,30 @@ def _statements(sql: str) -> list[str]:
     return [s.strip() for s in no_comments.split(";") if s.strip()]
 
 
+def _files(migrations_dir: Path) -> list[Path]:
+    return sorted(p for p in Path(migrations_dir).iterdir() if _NAME.match(p.name))
+
+
+def _done(conn) -> set[str]:
+    if not conn.dialect.has_table(conn, "schema_migrations"):
+        return set()
+    return {r[0] for r in conn.execute(text("SELECT version FROM schema_migrations"))}
+
+
+def pending_migrations(engine: Engine, migrations_dir: Path) -> list[str]:
+    """Versions in migrations_dir that schema_migrations does not list yet, in order."""
+    with engine.connect() as conn:
+        done = _done(conn)
+        conn.rollback()
+    return [p.stem for p in _files(migrations_dir) if p.stem not in done]
+
+
 def apply_migrations(engine: Engine, migrations_dir: Path) -> list[str]:
-    files = sorted(p for p in Path(migrations_dir).iterdir() if _NAME.match(p.name))
     applied: list[str] = []
     with engine.connect() as conn:
-        exists = conn.dialect.has_table(conn, "schema_migrations")
-        done = (
-            {r[0] for r in conn.execute(text("SELECT version FROM schema_migrations"))} if exists else set()
-        )
+        done = _done(conn)
         conn.rollback()
-        for path in files:
+        for path in _files(migrations_dir):
             version = path.stem
             if version in done:
                 continue
@@ -43,19 +68,77 @@ def apply_migrations(engine: Engine, migrations_dir: Path) -> list[str]:
     return applied
 
 
+def _ask(prompt: str, default: str | None = None) -> str:
+    """Ask until there is an answer; an empty answer takes the default when there is one."""
+    label = f"{prompt} [{default}]: " if default is not None else f"{prompt}: "
+    while True:
+        answer = input(label).strip()
+        if answer:
+            return answer
+        if default is not None:
+            return default
+
+
+def _ask_port() -> int:
+    while True:
+        answer = _ask("MySQL port", "3306")
+        if answer.isdigit() and 0 < int(answer) < 65536:
+            return int(answer)
+        print("Enter a port number between 1 and 65535.")
+
+
+def _ask_url() -> URL:
+    host = _ask("MySQL host", "localhost")
+    port = _ask_port()
+    database = _ask("Database", "carvet")
+    user = _ask("Admin user (needs CREATE, ALTER, INDEX, DROP on the database)")
+    password = getpass.getpass("Admin password: ")
+    # URL.create escapes the password, so characters like @ / : # need no manual encoding.
+    return URL.create("mysql+pymysql", username=user, password=password, host=host, port=port, database=database)
+
+
 def main() -> int:
-    url = os.environ.get("CARVET_MIGRATE_DB_URL", "")
-    if not url:
-        print("CARVET_MIGRATE_DB_URL is not set (admin connection string; set it in the shell only).", file=sys.stderr)
+    env_url = os.environ.get("CARVET_MIGRATE_DB_URL", "")
+    if env_url:
+        url: URL | str = env_url
+    elif sys.stdin.isatty():
+        url = _ask_url()
+    else:
+        print(
+            "Run this script in a terminal so it can ask for the connection details "
+            "(docker compose run gives it one), or set CARVET_MIGRATE_DB_URL for a scripted run.",
+            file=sys.stderr,
+        )
         return 2
-    engine = create_engine(url)
+
+    engine = create_engine(url, connect_args={"connect_timeout": 5} if not env_url else {})
     try:
+        try:
+            pending = pending_migrations(engine, MIGRATIONS_DIR)
+        except SQLAlchemyError as e:
+            reason = getattr(e, "orig", None) or e.__class__.__name__
+            print(f"Cannot connect to the database: {reason}", file=sys.stderr)
+            return 1
+        if not pending:
+            print("nothing to apply")
+            return 0
+        print("Migrations to apply: " + ", ".join(pending))
+        if not env_url:
+            answer = input(f"Apply {len(pending)} migration(s)? [y/N]: ").strip().lower()
+            if answer not in ("y", "yes"):
+                print("Stopped. Nothing was changed.")
+                return 1
         applied = apply_migrations(engine, MIGRATIONS_DIR)
     finally:
         engine.dispose()
-    print("applied: " + ", ".join(applied) if applied else "nothing to apply")
+    print("applied: " + ", ".join(applied))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (KeyboardInterrupt, EOFError):
+        # Ctrl+C can also land while a migration runs, so only "Stopped": check schema_migrations.
+        print("\nStopped. Run the script again: it lists what is still to apply.", file=sys.stderr)
+        sys.exit(130)

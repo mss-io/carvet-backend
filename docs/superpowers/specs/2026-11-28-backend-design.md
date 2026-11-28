@@ -342,7 +342,7 @@ Exact match on all three (case-sensitive, values taken from a `/search` result).
 - Database `carvet`. App user `carvet_app` with only `SELECT, INSERT, DELETE` on `carvet.*`. Migrations run manually with an admin user.
 - Driver: SQLAlchemy 2 Core + PyMySQL (connection pooling, no ORM).
 - All writes happen **after the response is sent** (FastAPI background tasks). DB errors are caught, logged, and counted, and never fail a request. `CARVET_DB_URL` empty means DB disabled (tests, local dev).
-- Migrations: `migrations/NNN_name.sql` files, applied in order by `scripts/migrate.py`, recorded in `schema_migrations`. The script reads an admin connection string from `CARVET_MIGRATE_DB_URL`, which is set only in the shell when running it and never in `.env`.
+- Migrations: `migrations/NNN_name.sql` files, applied in order by `scripts/migrate.py`, recorded in `schema_migrations`. The script is interactive: it asks for the host, port, database, admin user and password (hidden), builds the URL itself (no manual encoding), lists the pending migrations and applies them only after a `y`. Nothing is read from `.env`. `CARVET_MIGRATE_DB_URL` (a full URL in the shell) skips the questions for scripted runs. The app never changes the schema; migrations run again whenever an update adds a file.
 - One-time DB setup (create database, `carvet_app` user and grants) is a SQL snippet in `docs/deploy-proxmox.md`.
 - Assumes MySQL 8.x (JSON column type). Check the CT's version.
 

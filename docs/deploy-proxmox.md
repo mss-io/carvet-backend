@@ -44,7 +44,7 @@ chmod 600 .env
 Edit `.env`: set `CARVET_ENV=prod`, `CARVET_ADMIN_HOST=carvet-admin.<domain>` and
 `CARVET_DB_URL=mysql+pymysql://carvet_app:<password>@<ct-ip>/carvet`. Never commit `.env`.
 
-Percent-encode the password before putting it in a DB URL, because `@ / : #` and similar characters break the URL. For example: `python3 -c "import urllib.parse; print(urllib.parse.quote(input(), safe=''))"`, then paste the output as `<password>`. The same applies to the admin password in the migration URL below.
+Percent-encode the password before putting it in a DB URL, because `@ / : #` and similar characters break the URL. For example: `python3 -c "import urllib.parse; print(urllib.parse.quote(input(), safe=''))"`, then paste the output as `<password>`.
 
 ## MySQL CT
 
@@ -74,16 +74,28 @@ Run migrations on the API VM, through the image. The migration user only accepts
 docker compose build
 ```
 
-Set the admin URL in the shell only. Never put it in `.env`. The leading space keeps the line out of shell history in bash with `HISTCONTROL=ignorespace` (the Ubuntu default), and `read -s` keeps the password off the screen:
+Then run the script and answer its questions:
 
 ```bash
- read -rs -p 'Admin password: ' ADMIN_PW; echo
- export CARVET_MIGRATE_DB_URL="mysql+pymysql://<admin-user>:${ADMIN_PW}@<ct-ip>/carvet"
-docker compose run --rm --no-deps -e CARVET_MIGRATE_DB_URL api uv run --no-sync python scripts/migrate.py
-unset ADMIN_PW CARVET_MIGRATE_DB_URL
+docker compose run --rm --no-deps api uv run --no-sync python scripts/migrate.py
 ```
 
-The bare `-e CARVET_MIGRATE_DB_URL` passes the value from the shell without putting it on the command line. The script applies `migrations/NNN_*.sql` in order and records them in `schema_migrations`. Running it again does nothing. It runs fine in the read-only container.
+```
+MySQL host [localhost]: <ct-ip>
+MySQL port [3306]:
+Database [carvet]:
+Admin user (needs CREATE, ALTER, INDEX, DROP on the database): <admin-user>
+Admin password:
+Migrations to apply: 001_init
+Apply 1 migration(s)? [y/N]: y
+applied: 001_init
+```
+
+Press Enter to keep a default in brackets. The password is not shown while you type, and it never goes on a command line, into shell history or into a file. Type it as it is: the script handles characters like `@ / : #` itself. Nothing changes until you answer `y`.
+
+The script applies `migrations/NNN_*.sql` in order and records each one in `schema_migrations`. Running it again prints `nothing to apply`. It runs fine in the read-only container.
+
+Run it again whenever an update adds a file to `migrations/`, before `docker compose up -d` starts the new version (see Deploy). The app never changes the tables itself.
 
 ## Tunnel hostnames
 
@@ -130,6 +142,8 @@ docker compose build
 docker compose up -d
 curl -s localhost:8000/health
 ```
+
+For an update, check whether `git pull` brought a new file in `migrations/` (`git diff --stat HEAD@{1} -- migrations`). If it did, run the Migrations step after `docker compose build` and before `docker compose up -d`. Otherwise the new version starts against the old tables, and its database writes fail quietly.
 
 Expected: `"status":"ok"`, `"model_sha256_ok":true` and `"db":"ok"`. Without a database the value is `"db":"disabled"`. Then open `https://carvet-admin.<domain>/internal/dashboard` and sign in.
 

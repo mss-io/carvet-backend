@@ -108,17 +108,13 @@ To use the app instead, open Bruno, choose Open Collection, pick the `bruno` fol
 
 Skip this unless you want to see request logging and the dashboard numbers. You need an existing MySQL server and a database called `carvet` on it (for example the one on the homelab). Do not install MySQL on your PC for this. Replace the placeholders.
 
-Percent-encode the password in the URL, because `@ / : #` break it: `python3 -c "import urllib.parse; print(urllib.parse.quote(input(), safe=''))"`.
-
-Create the tables once. This needs an admin user. Set the URL only in this window and never write it in a file:
+Create the tables once. This needs an admin user. Run the script and answer its questions (host, port, database, admin user, then the password, which is not shown). It lists the migrations and changes nothing until you answer `y`:
 
 ```powershell
-$env:CARVET_MIGRATE_DB_URL = "mysql+pymysql://<admin-user>:<password>@<mysql-host>/carvet"
 uv run python scripts/migrate.py
-Remove-Item Env:CARVET_MIGRATE_DB_URL
 ```
 
-Then start the API with the app user, which only needs SELECT, INSERT and DELETE:
+Then start the API with the app user, which only needs SELECT, INSERT and DELETE. This password goes into a URL, so percent-encode it first if it has characters like `@ / : #`: `uv run python -c "import urllib.parse; print(urllib.parse.quote(input(), safe=''))"`.
 
 ```powershell
 $env:CARVET_DB_URL = "mysql+pymysql://carvet_app:<password>@<mysql-host>/carvet"

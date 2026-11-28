@@ -218,12 +218,118 @@ def test_apply_migrations_order_and_idempotent(tmp_path):
     engine.dispose()
 
 
-def test_migrate_main_requires_url(monkeypatch, capsys):
-    from scripts.migrate import main
+def _sqlite_engine_factory(seen):
+    """create_engine stand-in: remember the URL, return an in-memory SQLite engine with the real migrations."""
+
+    def factory(url, **kwargs):
+        seen.append(url)
+        return create_engine("sqlite://", poolclass=StaticPool)
+
+    return factory
+
+
+def _answers(monkeypatch, lines, password="p@ss:w/rd#1"):
+    it = iter(lines)
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(it))
+    monkeypatch.setattr("scripts.migrate.getpass.getpass", lambda prompt="": password)
+    monkeypatch.setattr("scripts.migrate.sys.stdin.isatty", lambda: True)
+
+
+def _sqlite_migrations(tmp_path):
+    (tmp_path / "001_a.sql").write_text(
+        "CREATE TABLE schema_migrations (version VARCHAR(64) PRIMARY KEY, applied_at DATETIME NOT NULL);\n"
+        "CREATE TABLE a (id INTEGER);"
+    )
+    return tmp_path
+
+
+def test_migrate_asks_for_connection_and_builds_url(monkeypatch, tmp_path, capsys):
+    import scripts.migrate as m
+
+    seen = []
+    monkeypatch.delenv("CARVET_MIGRATE_DB_URL", raising=False)
+    monkeypatch.setattr(m, "MIGRATIONS_DIR", _sqlite_migrations(tmp_path))
+    monkeypatch.setattr(m, "create_engine", _sqlite_engine_factory(seen))
+    # host, port (default), database (default), user, confirm
+    _answers(monkeypatch, ["10.0.0.5", "", "", "admin", "y"])
+    assert m.main() == 0
+    url = seen[0]
+    assert (url.drivername, url.host, url.port, url.database, url.username) == (
+        "mysql+pymysql", "10.0.0.5", 3306, "carvet", "admin"
+    )
+    assert url.password == "p@ss:w/rd#1"  # special characters need no manual encoding
+    out = capsys.readouterr().out
+    assert "001_a" in out and "applied: 001_a" in out
+    assert "p@ss:w/rd#1" not in out
+
+
+def test_migrate_does_nothing_without_confirmation(monkeypatch, tmp_path, capsys):
+    import scripts.migrate as m
 
     monkeypatch.delenv("CARVET_MIGRATE_DB_URL", raising=False)
-    assert main() != 0
-    assert "CARVET_MIGRATE_DB_URL" in capsys.readouterr().err
+    monkeypatch.setattr(m, "MIGRATIONS_DIR", _sqlite_migrations(tmp_path))
+    monkeypatch.setattr(m, "create_engine", _sqlite_engine_factory([]))
+    _answers(monkeypatch, ["localhost", "", "", "admin", "n"])
+    assert m.main() != 0
+    assert "applied" not in capsys.readouterr().out
+
+
+def test_migrate_reports_nothing_pending_without_asking(monkeypatch, tmp_path, capsys):
+    import scripts.migrate as m
+
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    m.apply_migrations(engine, _sqlite_migrations(tmp_path))
+    monkeypatch.delenv("CARVET_MIGRATE_DB_URL", raising=False)
+    monkeypatch.setattr(m, "MIGRATIONS_DIR", tmp_path)
+    monkeypatch.setattr(m, "create_engine", lambda url, **kw: engine)
+    _answers(monkeypatch, ["localhost", "", "", "admin"])  # no confirmation answer is consumed
+    assert m.main() == 0
+    assert "nothing to apply" in capsys.readouterr().out
+
+
+def test_migrate_rejects_bad_port_then_asks_again(monkeypatch, tmp_path):
+    import scripts.migrate as m
+
+    seen = []
+    monkeypatch.delenv("CARVET_MIGRATE_DB_URL", raising=False)
+    monkeypatch.setattr(m, "MIGRATIONS_DIR", _sqlite_migrations(tmp_path))
+    monkeypatch.setattr(m, "create_engine", _sqlite_engine_factory(seen))
+    _answers(monkeypatch, ["db", "abc", "3307", "", "", "admin", "y"])  # empty user is asked again
+    assert m.main() == 0
+    assert seen[0].port == 3307 and seen[0].username == "admin"
+
+
+def test_migrate_connection_error_is_short_and_hides_password(monkeypatch, capsys):
+    import scripts.migrate as m
+
+    monkeypatch.delenv("CARVET_MIGRATE_DB_URL", raising=False)
+    _answers(monkeypatch, ["127.0.0.1", "1", "", "admin"], password="secret-pw")
+    assert m.main() != 0
+    err = capsys.readouterr().err
+    assert "cannot connect" in err.lower()
+    assert "secret-pw" not in err and "Traceback" not in err
+
+
+def test_migrate_without_terminal_or_url_explains(monkeypatch, capsys):
+    import scripts.migrate as m
+
+    monkeypatch.delenv("CARVET_MIGRATE_DB_URL", raising=False)
+    monkeypatch.setattr("scripts.migrate.sys.stdin.isatty", lambda: False)
+    assert m.main() != 0
+    assert "terminal" in capsys.readouterr().err
+
+
+def test_migrate_url_env_skips_questions(monkeypatch, tmp_path, capsys):
+    import scripts.migrate as m
+
+    seen = []
+    monkeypatch.setenv("CARVET_MIGRATE_DB_URL", "mysql+pymysql://admin:pw@db/carvet")
+    monkeypatch.setattr(m, "MIGRATIONS_DIR", _sqlite_migrations(tmp_path))
+    monkeypatch.setattr(m, "create_engine", _sqlite_engine_factory(seen))
+    monkeypatch.setattr("builtins.input", lambda prompt="": pytest.fail("must not ask"))
+    assert m.main() == 0
+    assert str(seen[0]).startswith("mysql+pymysql://admin")
+    assert "applied: 001_a" in capsys.readouterr().out
 
 
 def test_pool_timeout_marks_down_without_raising():
