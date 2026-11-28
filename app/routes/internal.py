@@ -60,7 +60,9 @@ def dashboard(request: Request, days: int = 1):
             [{"type": "literal_error", "loc": ("query", "days"), "msg": "days must be 1, 7 or 30", "input": days}]
         )
     state = request.app.state
-    ctx: dict = {"days": days, "status": "ok", "mix_fields": MIX_FIELDS}
+    # Cloudflare Access adds the signed-in email; it is only shown, never used to decide access.
+    user_email = request.headers.get("cf-access-authenticated-user-email", "").strip()[:254]
+    ctx: dict = {"days": days, "status": "ok", "mix_fields": MIX_FIELDS, "user_email": user_email}
     engine = getattr(state.recorder, "engine", None)
     if engine is None:
         ctx["status"] = "disabled"
@@ -88,5 +90,5 @@ def dashboard(request: Request, days: int = 1):
             )
         except Exception:
             logger.exception("dashboard query failed")
-            ctx = {"days": days, "status": "unavailable", "mix_fields": MIX_FIELDS}
+            ctx = {"days": days, "status": "unavailable", "mix_fields": MIX_FIELDS, "user_email": user_email}
     return templates.TemplateResponse(request, "dashboard.html", ctx)

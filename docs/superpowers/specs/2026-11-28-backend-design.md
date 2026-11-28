@@ -435,7 +435,7 @@ If the CT already has dump-based backups, add `carvet` to them instead.
   3. Top search misses (alias candidates).
   4. Input mix vs training: share of each fuel type, top makes, classes, and year bands in `prediction_log` vs `category_counts`, as paired bars, with values that drift by more than 10 points marked.
   5. Accuracy: MAE of `fuel_pred` vs official Combined for logged rows with `vehicle_id`, shown on a meter against the 0.617 MAE limit, with the 0.888 time-check RMSE in the table.
-  Every chart has a "Show the numbers" table, light and dark themes use a colorblind-checked palette, and a short glossary explains the terms.
+  Every chart has a "Show the numbers" table, light and dark themes use a colorblind-checked palette, and a short glossary explains the terms. Behind Cloudflare Access, the header shows the signed-in email (from `Cf-Access-Authenticated-User-Email`, display only) and a **Log out** link to `/cdn-cgi/access/logout`, which ends the Access session. Without that header (local or direct LAN access) the link is hidden.
 - **`scripts/monitoring_report.sql`:** the same queries as plain SQL, for the ARTI409 write-up and as a backup.
 - **No alerting.** Downtime is only noticed when someone checks. This is an accepted limitation, worth stating in the ARTI409 report as a future improvement (e.g. Uptime Kuma).
 

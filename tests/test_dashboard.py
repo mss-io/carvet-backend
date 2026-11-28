@@ -296,3 +296,30 @@ def test_summarize_few_accuracy_rows_are_marked_rough():
 ])
 def test_describe_error(code, expected):
     assert describe_error(code) == expected
+
+
+def test_logout_shown_behind_access(admin_client):
+    r = admin_client.get("/internal/dashboard", headers={"cf-access-authenticated-user-email": "ana@example.com"})
+    assert 'href="/cdn-cgi/access/logout"' in r.text and "Log out" in r.text
+    assert "ana@example.com" in r.text
+
+
+def test_logout_hidden_without_access(admin_client):
+    r = admin_client.get("/internal/dashboard")
+    assert "/cdn-cgi/access/logout" not in r.text
+
+
+def test_signed_in_email_is_escaped(admin_client):
+    r = admin_client.get("/internal/dashboard", headers={"cf-access-authenticated-user-email": "<b>x</b>@e.com"})
+    assert "<b>x</b>" not in r.text and "&lt;b&gt;x&lt;/b&gt;" in r.text
+
+
+def test_logout_also_on_unavailable_page(fake_models_dir, monkeypatch):
+    import app.routes.internal as internal
+
+    s = Settings(models_dir=fake_models_dir, db_url="", admin_host=ADMIN)
+    with TestClient(create_app(s), headers={"host": ADMIN}) as c:
+        c.app.state.recorder.engine = object()  # any engine: the patched query below fails first
+        monkeypatch.setattr(internal, "fetch_dashboard", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
+        r = c.get("/internal/dashboard", headers={"cf-access-authenticated-user-email": "ana@example.com"})
+    assert "Database unavailable" in r.text and "/cdn-cgi/access/logout" in r.text

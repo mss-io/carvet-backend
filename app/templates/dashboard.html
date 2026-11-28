@@ -34,8 +34,13 @@
   .hint { font-size: .9rem; }
   header { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: end; justify-content: space-between; margin-bottom: 1rem; }
   .range { display: flex; gap: .25rem; padding: .25rem; background: var(--surface); border: 1px solid var(--ring); border-radius: 999px; }
-  .range a { padding: .3rem .9rem; border-radius: 999px; color: var(--ink); text-decoration: none; }
+  .range a { padding: .3rem .9rem; border-radius: 999px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+  @media (max-width: 420px) { .range a { padding: .3rem .6rem; font-size: .85rem; } }
   .range a[aria-current="page"] { background: var(--ink); color: var(--surface); font-weight: 600; }
+  .controls { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+  .account { display: flex; gap: .6rem; align-items: center; color: var(--ink-2); font-size: .9rem; }
+  .logout { padding: .35rem .9rem; border: 1px solid var(--axis); border-radius: 999px; color: var(--ink); text-decoration: none; background: var(--surface); }
+  .logout:hover, .logout:focus-visible { border-color: var(--ink); }
   .card { background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
   .banner { display: flex; gap: .75rem; align-items: center; font-size: 1.1rem; font-weight: 600; }
   .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
@@ -85,11 +90,17 @@
     <h1>Carvet monitoring</h1>
     <p class="sub">How the fuel prediction service is doing: how much it is used, whether it answers correctly and fast, and whether its predictions are still accurate.</p>
   </div>
-  <nav class="range" aria-label="Time range">
-    {% for d, label in [(1, "Last 24 hours"), (7, "Last 7 days"), (30, "Last 30 days")] %}
-      <a href="?days={{ d }}"{% if d == days %} aria-current="page"{% endif %}>{{ label }}</a>
-    {% endfor %}
-  </nav>
+  <div class="controls">
+    <nav class="range" aria-label="Time range">
+      {% for d, label in [(1, "Last 24 hours"), (7, "Last 7 days"), (30, "Last 30 days")] %}
+        <a href="?days={{ d }}"{% if d == days %} aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    {% if user_email %}
+    <div class="account">Signed in as {{ user_email }}
+      <a class="logout" href="/cdn-cgi/access/logout">Log out</a></div>
+    {% endif %}
+  </div>
 </header>
 
 {% if status == "disabled" %}
