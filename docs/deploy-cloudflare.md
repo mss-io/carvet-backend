@@ -45,10 +45,11 @@ Service tokens do not use a user seat.
 
 ## 2. Access app for `carvet-api.<domain>`
 
-1. Go to **Zero Trust > Access controls > Applications**, select **Add an application**, then **Self-hosted**.
-2. **Application name:** `Carvet API`.
-3. **Public hostname:** subdomain `carvet-api`, domain `<domain>`, path empty.
-4. Add one policy:
+1. Go to **Zero Trust > Access controls > Applications** and select **Add an application**.
+2. Keep the **Self-hosted and private** tab. The buttons under it (**Private destinations**, **Workers**, **Public DNS**, **Service auth**) only show example setups and choose nothing. **Service auth** shows the one this app follows: a machine with a service token, a Service Auth policy, then a public hostname. Select **Continue with Self-hosted and private**.
+3. **Application name:** `Carvet API`.
+4. **Destination:** add a public hostname: subdomain `carvet-api`, domain `<domain>`, path empty. It is a public hostname because the tunnel route (section 4 below) publishes it in your DNS.
+5. Add one policy:
 
    | Field | Value |
    |---|---|
@@ -57,13 +58,13 @@ Service tokens do not use a user seat.
    | Include | Selector **Service Token**, value `carvet-worker` |
 
    Do not add an Allow or Bypass policy here. With Service Auth only, a request without the token never reaches the API.
-5. Login methods and session duration do not matter for a token-only app; keep the defaults. Save.
+6. Login methods and session duration do not matter for a token-only app; keep the defaults. Save.
 
 ## 3. Access app for `carvet-admin.<domain>`
 
-1. **Add an application > Self-hosted** again.
+1. **Add an application** again, keep **Self-hosted and private**, and select **Continue with Self-hosted and private**. (Its **Public DNS** example matches this app: logged-in people, an Allow policy, a public hostname.)
 2. **Application name:** `Carvet admin`.
-3. **Public hostname:** subdomain `carvet-admin`, domain `<domain>`, path empty.
+3. **Destination:** add a public hostname: subdomain `carvet-admin`, domain `<domain>`, path empty.
 4. Add one policy:
 
    | Field | Value |
