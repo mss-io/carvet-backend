@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from app.recording import NullRecorder
 from tests.fake_models import build_fake_models
 
 
@@ -27,3 +28,27 @@ def settings(fake_models_dir):
 def client(settings):
     with TestClient(create_app(settings)) as c:
         yield c
+
+
+@pytest.fixture
+def bundle(client):
+    return client.app.state.bundle
+
+
+@pytest.fixture
+def valid(bundle):
+    return bundle.card.reference.input.model_dump()
+
+
+@pytest.fixture
+def capture_recorder(client):
+    class Capture(NullRecorder):
+        def __init__(self):
+            self.records = []
+
+        def record_prediction(self, rec):
+            self.records.append(rec)
+
+    rec = Capture()
+    client.app.state.recorder = rec
+    return rec.records
