@@ -83,6 +83,26 @@ def test_internal_hidden(fake_models_dir, admin_host, host):
     assert r.json()["detail"][0]["type"] == "not_found"
 
 
+def test_admin_root_redirects_to_dashboard(admin_client):
+    r = admin_client.get("/", follow_redirects=False)
+    assert r.status_code == 307
+    assert r.headers["location"] == "/internal/dashboard"
+    assert admin_client.get("/").status_code == 200  # following it lands on the dashboard page
+
+
+@pytest.mark.parametrize("admin_host,host", [("carvet-admin.test", "api.test"), ("", "carvet-admin.test")])
+def test_root_is_404_on_other_hosts(fake_models_dir, admin_host, host):
+    s = Settings(models_dir=fake_models_dir, db_url="", admin_host=admin_host)
+    with TestClient(create_app(s), headers={"host": host}) as c:
+        r = c.get("/", follow_redirects=False)
+    assert r.status_code == 404
+    assert r.json()["detail"][0]["type"] == "not_found"
+
+
+def test_root_not_in_openapi(admin_client):
+    assert "/" not in admin_client.get("/openapi.json").json()["paths"]
+
+
 def test_internal_host_with_port_and_not_in_openapi(admin_client):
     assert admin_client.get("/internal/stats", headers={"host": f"{ADMIN}:8000"}).status_code == 200
     assert not any(p.startswith("/internal") for p in admin_client.get("/openapi.json").json()["paths"])

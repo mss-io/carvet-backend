@@ -2,6 +2,7 @@ import logging
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import RedirectResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException
@@ -28,6 +29,16 @@ def require_admin_host(request: Request) -> None:
 
 
 router = APIRouter(prefix="/internal", include_in_schema=False, dependencies=[Depends(require_admin_host)])
+
+# The bare admin hostname (https://carvet-admin.<domain>/) opens the dashboard. On any other host,
+# "/" stays a plain 404, so the public API hostname shows nothing new.
+root_router = APIRouter(include_in_schema=False)
+
+
+@root_router.get("/")
+def admin_root(request: Request):
+    require_admin_host(request)
+    return RedirectResponse("/internal/dashboard", status_code=307)
 
 
 @router.get("/stats")

@@ -213,6 +213,7 @@ Field names are snake_case. They are mapped internally to the exact dataset colu
 | `GET /vehicles` | yes | Exact lookup of variants for a picked name and year |
 | `GET /internal/stats` | **no** | In-memory counters (JSON) |
 | `GET /internal/dashboard` | **no** | HTML monitoring page |
+| `GET /` | **no** | On the admin host only: `307` redirect to `/internal/dashboard`. On any other host: 404 |
 
 `/internal/*` returns 404 unless the request `Host` header equals `CARVET_ADMIN_HOST`
 (`carvet-admin.<domain>`, which is only reachable through Cloudflare Access with the team email policy).

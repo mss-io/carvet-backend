@@ -208,6 +208,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(meta.router)
     app.include_router(health.router)
     app.include_router(internal.router)
+    app.include_router(internal.root_router)
     return app
 
 
