@@ -15,11 +15,9 @@ Browser ──▶ carvet.<domain>/api/*                   frontend Worker script
                      │  existing Cloudflare Tunnel (existing cloudflared host)
                      ▼
             Ubuntu VM: Docker Compose, container "api" (FastAPI, port 8000)
-              firewall: 8000 only from the cloudflared host IP
                      │
                      ▼
             existing MySQL CT: database "carvet"
-              firewall: 3306 only from the API VM
 
 Team ──▶ carvet-admin.<domain> (Cloudflare Access: team email policy) ──▶ same tunnel ──▶ api /internal/*
 ```
@@ -31,38 +29,10 @@ The API runs as one uvicorn process. It keeps no state except in-memory counters
 Use an Ubuntu VM. Install Docker Engine and the compose plugin from Docker's apt repository, then:
 
 ```bash
-sudo apt-get update && sudo apt-get install -y git ufw
+sudo apt-get update && sudo apt-get install -y git
 sudo usermod -aG docker "$USER"   # log out and in again
 git clone <repo-url> carvet-backend && cd carvet-backend
 ```
-
-Firewall for the host. Allow SSH first so you do not lock yourself out:
-
-```bash
-sudo ufw allow OpenSSH
-sudo ufw allow from <cloudflared-ip> to any port 8000 proto tcp
-sudo ufw enable
-```
-
-ufw alone does not protect Docker ports. Docker rewrites published ports before ufw's rules run, so port 8000 would stay open to the whole LAN, including `/internal`. Add a rule to the `DOCKER-USER` chain, which Docker checks first. Append this block to the end of `/etc/ufw/after.rules`, after the last `COMMIT` line:
-
-```
-*filter
-:DOCKER-USER - [0:0]
--A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
--A DOCKER-USER -p tcp -m conntrack --ctorigdstport 8000 ! -s <cloudflared-ip> -j DROP
--A DOCKER-USER -j RETURN
-COMMIT
-```
-
-Then reload:
-
-```bash
-sudo ufw reload
-sudo iptables -S DOCKER-USER   # the DROP rule must be listed
-```
-
-`--ctorigdstport 8000` matches the port as clients used it, before Docker's rewrite. Here the host port and container port are both 8000.
 
 Create the secrets file:
 
@@ -82,7 +52,7 @@ Check the version first. The migrations need MySQL 8 or MariaDB 10.5 or newer:
 mysql --version
 ```
 
-As an admin user. The app user and the migration user must both be allowed from the API VM, because only the API VM can reach port 3306:
+As an admin user. The app user and the migration user only accept logins from the API VM's address:
 
 ```sql
 CREATE DATABASE carvet CHARACTER SET utf8mb4;
@@ -94,32 +64,9 @@ GRANT CREATE, ALTER, INDEX, DROP, SELECT, INSERT, UPDATE, DELETE ON carvet.* TO 
 
 Make sure MySQL listens on the CT address (`bind-address` in the MySQL config), not only on localhost.
 
-Firewall on the CT: allow 3306 only from the API VM. ufw is inactive by default, so an allow rule alone does nothing. Allow SSH first, deny the rest, then enable:
-
-```bash
-sudo ufw allow OpenSSH
-sudo ufw allow from <api-vm-ip> to any port 3306 proto tcp
-sudo ufw default deny incoming
-sudo ufw enable
-```
-
-ufw often does not work inside an unprivileged Proxmox LXC container. If `ufw enable` fails, use the Proxmox firewall for the CT instead: Datacenter > Firewall (enable it), then CT > Firewall > Options (enable it, input policy DROP), and add rules that allow TCP 3306 from `<api-vm-ip>` and TCP 22 from your admin address.
-
-Check it. From the API VM this must connect:
-
-```bash
-nc -zv -w 5 <ct-ip> 3306
-```
-
-From another LAN host (not the API VM) the same command must fail:
-
-```bash
-nc -zv -w 5 <ct-ip> 3306
-```
-
 ## Migrations
 
-Run migrations on the API VM, through the image. Only the API VM can reach the CT, and the image already has Python and `scripts/migrate.py`. Build the image first (the `.env` file from VM setup must exist, because compose reads it):
+Run migrations on the API VM, through the image. The migration user only accepts logins from the API VM, and the image already has Python and `scripts/migrate.py`. Build the image first (the `.env` file from VM setup must exist, because compose reads it):
 
 ```bash
 docker compose build
@@ -144,6 +91,8 @@ In Cloudflare Zero Trust, open Networks > Tunnels, pick the existing tunnel, and
 - `carvet-admin.<domain>`
 
 The API only serves `/internal/*` when the Host header equals `CARVET_ADMIN_HOST`, so `api.<domain>` can never reach it.
+
+There is no firewall on the VM or the CT. Anyone on the home network can reach port 8000 directly, skip Cloudflare Access and the Worker's rate limit, and open the dashboard by sending `Host: carvet-admin.<domain>`. This is an accepted risk: the dashboard shows only counts, error codes and search misses, with no personal data. MySQL still only accepts the Carvet users from the API VM's address, and their passwords.
 
 ## Access apps
 
@@ -183,20 +132,6 @@ curl -s localhost:8000/health
 Expected: `"status":"ok"`, `"model_sha256_ok":true` and `"db":"ok"`. Without a database the value is `"db":"disabled"`. Then open `https://carvet-admin.<domain>/internal/dashboard` and sign in.
 
 Useful commands: `docker compose ps` (shows health), `docker compose logs -f api`.
-
-### Verify the firewall
-
-Do this once the container is running. From another LAN machine that is not the cloudflared host, this must time out (curl exit code 28). A refused connection is not a pass, because it only means nothing is listening:
-
-```bash
-curl -m 5 http://<api-vm-ip>:8000/health; echo "exit=$?"
-```
-
-From the cloudflared host the same command must return JSON:
-
-```bash
-curl -m 5 http://<api-vm-ip>:8000/health
-```
 
 ## Rollback
 

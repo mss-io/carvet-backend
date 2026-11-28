@@ -17,4 +17,4 @@ XGBoost needs OpenMP. Run `brew install libomp`, or the tests fail to import xgb
 
 ## Deploy
 
-Container, firewall, database, Cloudflare and backup steps are in [docs/deploy.md](docs/deploy.md).
+Container, database, Cloudflare and backup steps are in [docs/deploy.md](docs/deploy.md).

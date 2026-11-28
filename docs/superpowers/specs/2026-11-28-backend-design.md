@@ -92,11 +92,9 @@ Browser ──▶ carvet.<domain>/api/*                   frontend Worker script
                      │  existing Cloudflare Tunnel (existing cloudflared host)
                      ▼
             Ubuntu VM: Docker Compose, container "api" (FastAPI, port 8000)
-              firewall: 8000 only from the cloudflared host IP
                      │
                      ▼
             existing MySQL CT: database "carvet"
-              firewall: 3306 only from the API VM
 
 Team ──▶ carvet-admin.<domain> (Cloudflare Access: team email policy) ──▶ same tunnel ──▶ api /internal/*
 ```
@@ -219,6 +217,8 @@ Field names are snake_case. They are mapped internally to the exact dataset colu
 `/internal/*` returns 404 unless the request `Host` header equals `CARVET_ADMIN_HOST`
 (`carvet-admin.<domain>`, which is only reachable through Cloudflare Access with the team email policy).
 cloudflared forwards the original Host by default. Also, the Worker allowlist never forwards `/internal/*`.
+There is no firewall, so a client on the home network can reach port 8000 directly and send that Host header.
+This is an accepted risk (section 12): the dashboard holds no personal data.
 
 FastAPI's `/docs`, `/redoc` and `/openapi.json` are disabled when `CARVET_ENV=prod`, and enabled in `dev`.
 
@@ -399,9 +399,15 @@ inside the code (e.g. `:2027`), because years after 2026 are a drift signal. No 
 
 ### 9.2 Privacy: what is not logged
 
-No IP addresses (the API only sees the Worker anyway), no user agent, no `CF-*` headers, no cookies, no
-user or session identifiers, no request bodies in stdout logs, and no search text except normalized misses.
+No visitor IP addresses (the API only sees the Worker anyway), no user agent, no `CF-*` headers, no cookies, no
+user or session identifiers, no request bodies in stdout logs, and no search text in the database except normalized misses.
 None of the stored data is personal information.
+
+uvicorn's default access log stays on. Each line has the connecting address and the request path with its query string,
+for example `<cloudflared-host-ip> - "GET /search?q=toyota+rav4 HTTP/1.1" 200`. For tunnel traffic that address is the
+cloudflared host's LAN address, never a visitor's (uvicorn ignores `X-Forwarded-For` from hosts other than localhost).
+A LAN client that calls port 8000 directly appears with its LAN address. Search text in these lines is car names, not
+personal data. These lines live only in the Docker json-file logs, which rotate at 5 x 10 MB.
 
 ### 9.3 Retention
 
@@ -417,7 +423,7 @@ If the CT already has dump-based backups, add `carvet` to them instead.
 ## 10. Observability
 
 - **Edge:** `"observability": {"enabled": true}` in the frontend `wrangler.jsonc`. The Cloudflare dashboard shows `/api/*` requests, errors and latency.
-- **Logs:** one JSON line per request to stdout: `ts, request_id, route, status, latency_ms, model_version`. `request_id` is the `cf-ray` header if present, otherwise a generated UUID. Docker log rotation is set in compose (`max-size: 10m`, `max-file: 5`).
+- **Logs:** one JSON line per request to stdout: `ts, request_id, route, status, latency_ms, model_version`, next to uvicorn's own access line (section 9.2). `request_id` is the `cf-ray` header if present, otherwise a generated UUID. Docker log rotation is set in compose (`max-size: 10m`, `max-file: 5`).
 - **In-memory counters** per route: count, status classes, error codes, latency samples. Served at `/internal/stats` (since the last restart).
 - **Flush:** every 60 s, the previous minute's counters are written as rows to `request_metrics`. If the DB is down, that minute is dropped and counted in the logs.
 - **`/health`:** `{status: "ok", model_version, model_sha256_ok: true, search_rows, db: "ok"|"down"|"disabled", uptime_s}` (`disabled` when `CARVET_DB_URL` is empty). It returns 200 whenever predictions work, and stays 200 while MySQL is down.
@@ -454,7 +460,8 @@ pytest, run with `uv run pytest`. GitHub Actions (`.github/workflows/ci.yml`) ru
 
 ## 12. Security
 
-- No public exposure: Cloudflare Access (service token) on `api.<domain>`, a team email policy on `carvet-admin.<domain>`, and the VM firewall allowing 8000 only from the cloudflared host. MySQL is firewalled to the API VM. No JWT verification inside FastAPI (overkill given the firewall).
+- No public exposure: Cloudflare Access (service token) on `api.<domain>` and a team email policy on `carvet-admin.<domain>`. The VM and the MySQL CT have no firewall. MySQL accepts the Carvet users only from the API VM's address, with passwords. No JWT verification inside FastAPI.
+- Accepted risk: anyone on the home network can reach port 8000 directly. They skip Cloudflare Access and the Worker's rate limit, and can open `/internal/*` by sending `Host: carvet-admin.<domain>`. The dashboard and stats hold only counts, error codes and normalized search misses, no personal data. If this changes, verify the Access JWT (`Cf-Access-Jwt-Assertion`) on `/internal/*`.
 - Worker: a route allowlist (section 7.1), rate limits via the Workers rate-limit binding keyed on `CF-Connecting-IP` (about 60/min for search and vehicles, 30/min for predict), and a 2 KB body limit. The backend also enforces the 2 KB limit.
 - Model loading: hash before load, versions checked, never from a request (section 6.4).
 - Input validation: strict, exact (section 7.3).
@@ -468,7 +475,7 @@ pytest, run with `uv run pytest`. GitHub Actions (`.github/workflows/ci.yml`) ru
 
 | Rubric item | Where it is in this system |
 |---|---|
-| Security review | Section 12: model-file hash check (pickle code-execution risk), Access + firewall (nothing public), strict input validation, rate limits, non-root read-only container, secrets handling, accepted quota risk |
+| Security review | Section 12: model-file hash check (pickle code-execution risk), Access on both hostnames (nothing public), LAN exposure as an accepted risk, strict input validation, rate limits, non-root read-only container, secrets handling, accepted quota risk |
 | Privacy review | Section 9.2: no personal information collected. 12-month retention. Relevant law is PIPEDA and Alberta PIPA (GDPR and HIPAA are not applicable, but data minimization satisfies their principles too) |
 | Maintenance and updates | Section 6.5: versioned model directory, model card, env-var rollback, ML libraries pinned to the model. Section 9.4 backups. CI blocks changes that alter predictions |
 | Monitoring protocols | Section 10: dashboard, monthly protocol with thresholds, monitoring log |
@@ -499,7 +506,7 @@ Dockerfile  compose.yaml  .env.example  .python-version
 .github/workflows/ci.yml
 docs/superpowers/      # specs/ (this design), plans/ (implementation plan)
 docs/monitoring-log.md
-docs/deploy.md         # runbook: VM + Docker, firewall rules, DB setup SQL, migrations, tunnel hostnames,
+docs/deploy.md         # runbook: VM + Docker, DB setup SQL, migrations, tunnel hostnames,
                        # Access apps, backups, deploy, rollback (also ARTI409 maintenance evidence)
 ```
 
@@ -515,7 +522,7 @@ Dev: `pytest`, `httpx`. `requires-python = ">=3.14,<3.15"`.
 Docker: `python:3.14-slim` (pin by digest) with `libgomp1` installed for XGBoost, `uv sync --locked --no-dev`,
 non-root user, `CMD uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers`.
 Compose: one `api` service, `env_file: .env`, `read_only: true`, `tmpfs: /tmp`, log rotation, `restart: unless-stopped`,
-port `8000:8000` (protected by the VM firewall). Deploy: `git pull && docker compose build && docker compose up -d`.
+port `8000:8000` (no firewall, see section 12). Deploy: `git pull && docker compose build && docker compose up -d`.
 
 ## 15. Changes needed in other repos
 
@@ -580,7 +587,7 @@ which only reaches the backend as a reviewed PR (and becomes a new version if it
 ### Cloudflare / homelab (one-time)
 - Tunnel: add public hostnames `api.<domain>` and `carvet-admin.<domain>` → `http://<api-vm-ip>:8000` on the existing cloudflared.
 - Access: a service-token application for `api.<domain>`, a team email application for `carvet-admin.<domain>`.
-- VM: Ubuntu + Docker, firewall 8000 from the cloudflared host only. MySQL CT: database, user, firewall, backup cron.
+- VM: Ubuntu + Docker. MySQL CT: database, users allowed only from the API VM, backup cron.
 
 ## 16. Left to the builder
 
