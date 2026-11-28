@@ -88,8 +88,10 @@ class MetricsMiddleware:
         start = time.perf_counter()
         end: float | None = None
         status: int | None = None
-        if scope["path"].lower().startswith("/internal"):
-            # Gate the whole prefix before routing so wrong methods/redirects cannot reveal the route.
+        path = scope["path"].lower()
+        if path.startswith("/internal") or path == "/":
+            # Gate the admin paths ("/internal*" and the admin root "/") before routing, so wrong
+            # methods or redirects cannot reveal that a route exists on the public hostname.
             host = dict(scope["headers"]).get(b"host", b"").decode("latin-1")
             if not is_admin_host(scope["app"].state.settings.admin_host, host):
                 scope.setdefault("state", {})["error_codes"] = ["not_found"]
@@ -123,9 +125,11 @@ class MetricsMiddleware:
         try:
             await self.app(scope, receive, send_wrapper)
         except Exception:
-            # ServerErrorMiddleware (outside us) turns this into the 500 response.
-            status = 500
-            scope.setdefault("state", {}).setdefault("error_codes", ["internal_error"])
+            # ServerErrorMiddleware (outside us) turns this into the 500 response. If a status was
+            # already sent, the client got that one; record what it saw.
+            if status is None:
+                status = 500
+                scope.setdefault("state", {}).setdefault("error_codes", ["internal_error"])
             raise
         finally:
             if status is not None:

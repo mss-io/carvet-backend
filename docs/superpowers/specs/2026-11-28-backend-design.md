@@ -335,14 +335,14 @@ Exact match on all three (case-sensitive, values taken from a `/search` result).
 - **Normalization** (applied to both the index and the query): Unicode NFKD with accents stripped, lowercase, remove `- / . _ '`, collapse whitespace. Also keep a compact form with all spaces removed, so `f-150` = `f150`, `cr-v` = `crv`, `rav 4` = `rav4`.
 - **Aliases:** `app/search_aliases.py` is a small dict applied to query tokens before matching: `chevy→chevrolet`, `vw→volkswagen`, `merc / mercedes / benz→mercedes-benz`, `landrover→land rover`, and so on. New aliases come from the `search_miss` data.
 - **Matching:** rapidfuzz, scoring the query against `make + model`, `model` alone, and their compact forms, and taking the best score per entry. That way both "toyta rav4" and "crv" work. The exact scorer (e.g. `WRatio` vs `token_set_ratio`) is the builder's call. The search tests in section 11 are the acceptance criteria.
-- **Misses:** if no result reaches 70, insert `(normalized_query, best_score)` into `search_miss`. Inserts happen after the response is sent.
+- **Misses:** if no result reaches 70 on a search **without** `year` or `make` filters, insert `(normalized_query, best_score)` into `search_miss`. A filtered search that finds nothing is not a miss: the name may be fine and the filter removed the hits. Inserts happen after the response is sent.
 - **Frontend side:** a 250 ms debounce, no request under 2 characters, and stale responses dropped (`latest-guard.ts` already exists).
 
 ## 9. Database (existing MySQL CT)
 
 - Database `carvet`. App user `carvet_app` with only `SELECT, INSERT, DELETE` on `carvet.*`. Migrations run manually with an admin user.
 - Driver: SQLAlchemy 2 Core + PyMySQL (connection pooling, no ORM).
-- All writes happen **after the response is sent** (FastAPI background tasks). DB errors are caught, logged, and counted, and never fail a request. `CARVET_DB_URL` empty means DB disabled (tests, local dev).
+- All writes happen **after the response is sent** (FastAPI background tasks). DB errors are caught, logged (with the table name), and counted, and never fail a request. While the DB is marked down, writes are skipped and counted without connecting, so an outage cannot tie up worker threads on connect or pool timeouts; the retry ping restores writing. `CARVET_DB_URL` empty means DB disabled (tests, local dev).
 - Migrations: `migrations/NNN_name.sql` files, applied in order by `scripts/migrate.py`, recorded in `schema_migrations`. The script is interactive: it asks for the host, port, database, admin user and password (hidden), builds the URL itself (no manual encoding), lists the pending migrations and applies them only after a `y`. Nothing is read from `.env`. `CARVET_MIGRATE_DB_URL` (a full URL in the shell) skips the questions for scripted runs. The app never changes the schema; migrations run again whenever an update adds a file.
 - One-time DB setup (create database, `carvet_app` user and grants) is a SQL snippet in `docs/deploy-proxmox.md`.
 - Assumes MySQL 8.x (JSON column type). Check the CT's version.
@@ -391,9 +391,14 @@ CREATE TABLE request_metrics (
   p50_ms       DOUBLE NULL,  p95_ms     DOUBLE NULL,
   error_codes  JSON NULL,                       -- {"model_year:out_of_range:2027": 3, "make:unknown_category": 1}
   db_write_failures INT NOT NULL DEFAULT 0,
-  PRIMARY KEY (minute, route)
+  instance     VARCHAR(64) NOT NULL DEFAULT '',  -- added by 002: host-pid-random of the writing process
+  PRIMARY KEY (minute, route, instance)          -- 001 had (minute, route)
 );
 ```
+
+`instance` (migration `002_request_metrics_instance.sql`) lets two processes, such as replicas or the old and new
+pod during a rolling update, flush the same minute without a primary-key collision. Readers sum the rows per
+minute and route, so nothing else changes.
 
 `error_codes` holds codes only, never full request bodies. Rejected `model_year` values are kept
 inside the code (e.g. `:2027`), because years after 2026 are a drift signal. No other rejected values are kept.

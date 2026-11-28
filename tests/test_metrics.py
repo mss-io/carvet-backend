@@ -230,3 +230,33 @@ def test_latency_excludes_background_db_write(client, valid):
     assert time.perf_counter() - t0 >= 0.3  # the request call itself waited for the task
     p95 = client.app.state.metrics.snapshot()["routes"]["predict"]["p95_ms"]
     assert p95 < 150
+
+
+def test_error_after_response_sent_keeps_its_status(fake_models_dir):
+    from fastapi.responses import StreamingResponse
+
+    app = create_app(Settings(models_dir=fake_models_dir, db_url="", admin_host=ADMIN))
+
+    @app.get("/stream")
+    def stream():
+        def body():
+            yield b"ok"
+            raise RuntimeError("late")
+        return StreamingResponse(body())
+
+    with TestClient(app, headers={"host": ADMIN}, raise_server_exceptions=False) as c:
+        try:
+            c.get("/stream")
+        except Exception:
+            pass  # the client may see a broken stream; what matters is what we record
+        s = c.get("/internal/stats").json()["routes"]["other"]
+    assert s["status_5xx"] == 0 and s["status_2xx"] == 1
+
+
+@pytest.mark.parametrize("method", ["post", "put", "delete"])
+def test_root_other_methods_are_404_on_other_hosts(fake_models_dir, method):
+    s = Settings(models_dir=fake_models_dir, db_url="", admin_host=ADMIN)
+    with TestClient(create_app(s), headers={"host": "api.test"}) as c:
+        r = getattr(c, method)("/")
+    assert r.status_code == 404 and r.json()["detail"][0]["type"] == "not_found"
+    assert "allow" not in {k.lower() for k in r.headers}

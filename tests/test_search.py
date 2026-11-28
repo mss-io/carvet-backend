@@ -294,3 +294,11 @@ def test_unknown_filters_do_not_grow_cache(client):
     assert index.search("rav4", make="x" * 5000) == ([], None)
     assert index.search("rav4", year=1800) == ([], None)
     assert index.cache_info().currsize == before
+
+
+@pytest.mark.parametrize("params", [{"q": "civic", "year": 2027}, {"q": "civic", "make": "NoSuchMake"},
+                                    {"q": "rav4", "make": "Honda"}])
+def test_filtered_search_without_hits_is_not_a_miss(client, capture_recorder, params):
+    # The name may be fine; the filter removed the hits, so it is no alias candidate.
+    assert client.get("/search", params=params).json()["results"] == []
+    assert client.app.state.recorder.misses == []

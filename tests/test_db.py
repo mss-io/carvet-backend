@@ -200,7 +200,13 @@ def _sql_schema(sql: str) -> dict[str, set[str]]:
 
 
 def test_sql_matches_metadata():
-    schema = _sql_schema((ROOT / "migrations" / "001_init.sql").read_text())
+    # The tables after every migration, in order, must match the SQLAlchemy metadata.
+    schema: dict = {}
+    for path in sorted((ROOT / "migrations").glob("[0-9][0-9][0-9]_*.sql")):
+        sql = path.read_text()
+        schema.update(_sql_schema(sql))
+        for table, column in re.findall(r"ALTER TABLE (\w+)[^;]*?ADD COLUMN (\w+)", re.sub(r"--[^\n]*", "", sql), re.S):
+            schema[table].add(column)
     schema.pop("schema_migrations")
     assert schema == {t.name: {c.name for c in t.columns} for t in metadata.sorted_tables}
 
@@ -373,3 +379,32 @@ def test_carvet_logger_warning_has_handler(capfd):
     logging.getLogger("carvet.db").info("hidden")
     err = capfd.readouterr().err
     assert "WARNING carvet.db: db ping failed" in err and "hidden" not in err
+
+
+def test_writes_are_skipped_while_down(sqlite_recorder):
+    # While the DB is down, a write must not tie up a thread on a connect or pool timeout.
+    sqlite_recorder._mark_down()
+    calls = []
+    sqlite_recorder.engine.begin = lambda: calls.append(1) or (_ for _ in ()).throw(AssertionError("no connect"))
+    sqlite_recorder.record_prediction(sample_record())
+    sqlite_recorder.record_search_miss("x", None)
+    sqlite_recorder.write_metrics([MetricsRow(datetime.now(UTC), "predict", 1, 1, 0, 0)])
+    assert calls == [] and sqlite_recorder.failures == 3 and sqlite_recorder.status == "down"
+
+
+def test_two_processes_flush_the_same_minute(sqlite_recorder):
+    # A rolling update or a second replica writes its own rows; neither batch is lost.
+    other = DbRecorder(sqlite_recorder.engine)
+    minute = datetime(2026, 11, 28, 10, 5, tzinfo=UTC)
+    sqlite_recorder.write_metrics([MetricsRow(minute, "predict", 3, 3, 0, 0)])
+    other.write_metrics([MetricsRow(minute, "predict", 2, 2, 0, 0)])
+    assert sqlite_recorder.failures == 0 and other.failures == 0
+    assert sqlite_recorder.instance != other.instance
+    with sqlite_recorder.engine.connect() as conn:
+        counts = sorted(r.count for r in conn.execute(select(request_metrics)))
+    assert counts == [2, 3]
+
+
+def test_failed_write_log_names_the_table(sqlite_recorder, caplog):
+    sqlite_recorder.write_metrics([object()])
+    assert any("request_metrics" in r.getMessage() for r in caplog.records if r.name == "carvet.db")

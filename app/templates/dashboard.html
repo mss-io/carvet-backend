@@ -173,7 +173,7 @@
 
 <section class="card" aria-labelledby="overall">
   <p class="banner" id="overall">{{ status_icon(summary.overall) }} {{ summary.headline }}</p>
-  <p class="hint">Showing the {{ {1: "last 24 hours", 7: "last 7 days", 30: "last 30 days"}[days] }}. Times are in your local time zone.</p>
+  <p class="hint">Showing the {{ {1: "last 24 hours", 7: "last 7 days", 30: "last 30 days"}[days] }}. Charts show times in your local time zone{% if days == 30 %} (daily points are UTC days){% endif %}; the tables under "Show the numbers" use UTC.</p>
 </section>
 
 <section class="kpis" aria-label="Headline numbers">
@@ -377,7 +377,8 @@ const D = {{ chart_data | tojson }};
   const daily = A.unit === "day";
   const tickLabel = (iso) => {
     const d = new Date(iso);
-    return daily ? d.toLocaleDateString(undefined, {month: "short", day: "numeric"})
+    // Daily buckets are cut at UTC midnight, so label them as UTC dates (a local date could be a day off).
+    return daily ? d.toLocaleDateString(undefined, {month: "short", day: "numeric", timeZone: "UTC"})
                  : d.toLocaleString(undefined, {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
   };
 

@@ -10,6 +10,9 @@ no thread outlives the app. A healthy DB never has a retry thread.
 """
 
 import logging
+import os
+import secrets
+import socket
 import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -88,6 +91,8 @@ request_metrics = Table(
     Column("p95_ms", Double, nullable=True),
     Column("error_codes", JSON(none_as_null=True), nullable=True),
     Column("db_write_failures", Integer, nullable=False, server_default="0"),
+    # One row per process and minute (migration 002), so replicas and rolling updates never collide.
+    Column("instance", String(64), primary_key=True, server_default=""),
 )
 
 
@@ -112,9 +117,15 @@ def _naive_utc(dt: datetime) -> datetime:
     return dt
 
 
+def _instance_id() -> str:
+    """Unique per process start: host (the pod or container name) + pid + random, at most 64 chars."""
+    return f"{socket.gethostname()[:40]}-{os.getpid()}-{secrets.token_hex(3)}"[:64]
+
+
 class DbRecorder:
     def __init__(self, engine: Engine, retry_interval_s: float = RETRY_INTERVAL_S) -> None:
         self.engine = engine
+        self.instance = _instance_id()
         self.failures = 0
         self._status: Literal["ok", "down"] = "ok"
         self._retry_interval_s = retry_interval_s
@@ -148,7 +159,7 @@ class DbRecorder:
 
     def _fail(self, table: str, exc: Exception) -> None:
         # Log the table name only: never request data (the exception text may echo parameters).
-        logger.error("db write failed", extra={"table": table}, exc_info=False)
+        logger.error("db write failed: %s", table, extra={"table": table}, exc_info=False)
         with self._lock:
             self.failures += 1
         # Only connectivity errors mean "down"; a bad row (IntegrityError, DataError, TypeError)
@@ -191,7 +202,18 @@ class DbRecorder:
 
     # -- writes ----------------------------------------------------------
 
+    def _skip_while_down(self) -> bool:
+        """While down, drop the write and count it: connecting would block a worker thread for a
+        connect or pool timeout. The retry thread pings and sets the status back to "ok"."""
+        if self._status != "down":
+            return False
+        with self._lock:
+            self.failures += 1
+        return True
+
     def record_prediction(self, rec: PredictionRecord) -> None:
+        if self._skip_while_down():
+            return
         try:
             values = {
                 "created_at": _naive_utc(rec.created_at),
@@ -216,6 +238,8 @@ class DbRecorder:
             self._fail("prediction_log", exc)
 
     def record_search_miss(self, query: str, best_score: float | None) -> None:
+        if self._skip_while_down():
+            return
         try:
             with self.engine.begin() as conn:
                 conn.execute(
@@ -230,7 +254,7 @@ class DbRecorder:
             self._fail("search_miss", exc)
 
     def write_metrics(self, rows: list) -> None:
-        if not rows:
+        if not rows or self._skip_while_down():
             return
         try:
             values = [
@@ -245,6 +269,7 @@ class DbRecorder:
                     "p95_ms": r.p95_ms,
                     "error_codes": r.error_codes or None,
                     "db_write_failures": r.db_write_failures,
+                    "instance": self.instance,
                 }
                 for r in rows
             ]

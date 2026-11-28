@@ -29,7 +29,9 @@ def search(
         }])
     prepared = prepare_query(query)  # normalized, aliased and bounded once, used for both paths
     hits, best = request.app.state.search.search_prepared(prepared, year=year, make=make, limit=limit)
-    if not hits and prepared:
+    # A miss is a name that matched no car. With a year or make filter the name may be fine and the
+    # filter removed the hits, so only unfiltered searches count as alias candidates.
+    if not hits and prepared and year is None and make is None:
         background_tasks.add_task(request.app.state.recorder.record_search_miss, prepared, best)
     return {
         "query": query,
