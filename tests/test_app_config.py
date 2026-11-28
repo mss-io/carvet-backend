@@ -21,3 +21,10 @@ def test_settings_from_env(monkeypatch):
     monkeypatch.setenv("CARVET_ENV", "prod")
     s = Settings()
     assert (s.model_version, s.env) == ("v2", "prod")
+
+
+def test_log_level_typo_is_a_clear_settings_error():
+    import pydantic
+    with pytest.raises(pydantic.ValidationError, match="log_level"):
+        Settings(log_level="verbose")
+    assert Settings(log_level="debug").log_level == "DEBUG"

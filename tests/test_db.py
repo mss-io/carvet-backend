@@ -106,8 +106,8 @@ def test_unreachable_db_never_raises():
         assert r.failures == 1 and r.status == "down"
         r.record_search_miss("x", None)
         r.write_metrics([MetricsRow(datetime.now(UTC), "predict", 1, 1, 0, 0)])
-        assert r.purge_older_than(365) == 0
-        assert r.failures == 4
+        assert r.purge_older_than(365) == 0  # skipped while down, and not counted as a write
+        assert r.failures == 3
     finally:
         r.close()
 
@@ -338,7 +338,8 @@ def test_migrate_url_env_skips_questions(monkeypatch, tmp_path, capsys):
     assert "applied: 001_a" in capsys.readouterr().out
 
 
-def test_pool_timeout_marks_down_without_raising():
+def test_pool_timeout_is_a_failed_write_not_an_outage():
+    # A full pool means the DB is busy, not gone: drop this write, keep writing the others.
     from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
     class Boom:
@@ -348,7 +349,7 @@ def test_pool_timeout_marks_down_without_raising():
     r = DbRecorder(Boom(), retry_interval_s=3600)
     try:
         r.record_prediction(sample_record())
-        assert r.failures == 1 and r.status == "down"
+        assert r.failures == 1 and r.status == "ok" and r._thread is None
     finally:
         r.close()
 
@@ -469,3 +470,44 @@ def test_migration_splitter_respects_quotes():
         "CREATE TABLE x (id INT, s VARCHAR(9) DEFAULT 'x;y')",
         'INSERT INTO x VALUES (1, "it\'s; fine")',
     ]
+
+
+def test_pool_matches_the_worker_threads():
+    from app.db import make_recorder
+    r = make_recorder("mysql+pymysql://u:p@127.0.0.1:1/carvet")
+    try:
+        assert r.engine.pool.size() + r.engine.pool._max_overflow >= 40  # AnyIO's default thread limit
+    finally:
+        r.close()
+
+
+def test_purge_does_not_touch_a_db_that_is_down(sqlite_recorder):
+    sqlite_recorder._mark_down()
+    sqlite_recorder.engine.begin = lambda: (_ for _ in ()).throw(AssertionError("no connect"))
+    assert sqlite_recorder.purge_older_than(365) == 0
+    assert sqlite_recorder.failures == 0  # not a request write
+
+
+def test_duplicate_metrics_row_does_not_sink_the_batch(sqlite_recorder):
+    minute = datetime(2026, 11, 28, 10, 5, tzinfo=UTC)
+    sqlite_recorder.write_metrics([MetricsRow(minute, "predict", 1, 1, 0, 0)])
+    # The clock stepped back: (10:05, predict) comes again in a batch with other rows.
+    ok = sqlite_recorder.write_metrics([MetricsRow(minute, "predict", 2, 2, 0, 0),
+                                        MetricsRow(minute, "search", 3, 3, 0, 0)])
+    assert ok is True and sqlite_recorder.failures == 1
+    with sqlite_recorder.engine.connect() as conn:
+        rows = {(r.route, r.count) for r in conn.execute(select(request_metrics))}
+    assert rows == {("predict", 1), ("search", 3)}
+
+
+def test_failed_migration_says_what_was_already_applied(tmp_path):
+    from scripts.migrate import MigrationError
+    (tmp_path / "001_a.sql").write_text(
+        "CREATE TABLE schema_migrations (version VARCHAR(64) PRIMARY KEY, applied_at DATETIME NOT NULL);\n"
+        "CREATE TABLE a (id INTEGER);\nCREATE TABLE a (id INTEGER);\n"
+    )
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    with pytest.raises(MigrationError) as e:
+        apply_migrations(engine, tmp_path)
+    msg = str(e.value)
+    assert "001_a" in msg and "statement 3 of 3" in msg and "1-2" in msg and "already applied" in msg

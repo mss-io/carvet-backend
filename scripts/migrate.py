@@ -73,6 +73,11 @@ def _done(conn) -> set[str]:
     return {r[0] for r in conn.execute(text("SELECT version FROM schema_migrations"))}
 
 
+class MigrationError(Exception):
+    """A statement failed. Earlier statements of the same file may already be applied, because MySQL
+    commits each DDL statement at once; the message says which, so the file can be finished by hand."""
+
+
 def pending_migrations(engine: Engine, migrations_dir: Path) -> list[str]:
     """Versions in migrations_dir that schema_migrations does not list yet, in order."""
     with engine.connect() as conn:
@@ -90,8 +95,25 @@ def apply_migrations(engine: Engine, migrations_dir: Path) -> list[str]:
             version = path.stem
             if version in done:
                 continue
-            for stmt in _statements(path.read_text()):
-                conn.execute(text(stmt))
+            statements = _statements(path.read_text())
+            for n, stmt in enumerate(statements, start=1):
+                try:
+                    conn.execute(text(stmt))
+                except Exception as exc:
+                    conn.rollback()
+                    done_part = (
+                        f" Statements 1-{n - 1} of this file were already applied (MySQL commits each "
+                        "DDL statement at once), so running the script again will fail on them. Fix the "
+                        f"cause, run statements {n}-{len(statements)} by hand, then record the version with: "
+                        f"INSERT INTO schema_migrations (version, applied_at) VALUES ('{version}', NOW());"
+                        if n > 1 else " Nothing from this file was applied; fix the cause and run the script again."
+                    )
+                    first_line = stmt.splitlines()[0][:80]
+                    reason = getattr(exc, "orig", None) or exc.__class__.__name__
+                    raise MigrationError(
+                        f"Migration {version} failed at statement {n} of {len(statements)} "
+                        f"({first_line}): {reason}.{done_part}"
+                    ) from exc
             conn.execute(
                 text("INSERT INTO schema_migrations (version, applied_at) VALUES (:v, :t)"),
                 {"v": version, "t": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")},
@@ -161,7 +183,11 @@ def main() -> int:
             if answer not in ("y", "yes"):
                 print("Stopped. Nothing was changed.")
                 return 1
-        applied = apply_migrations(engine, MIGRATIONS_DIR)
+        try:
+            applied = apply_migrations(engine, MIGRATIONS_DIR)
+        except MigrationError as e:
+            print(str(e), file=sys.stderr)
+            return 1
     finally:
         engine.dispose()
     print("applied: " + ", ".join(applied))

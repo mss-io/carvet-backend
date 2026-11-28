@@ -296,3 +296,13 @@ def test_shutdown_flushes_the_buckets_still_in_memory(fake_models_dir, monkeypat
         c.get("/health")
         c.post("/predict", json={})
     assert {"health", "predict"} <= {r.route for r in rec.rows}
+
+
+def test_minute_seen_again_after_it_was_drained_goes_to_the_next_minute():
+    # The wall clock stepped back after 10:00 was flushed: never hand out (10:00, route) twice.
+    m = Metrics()
+    m.observe("predict", 200, 1.0, [], now=datetime(2026, 1, 1, 10, 0, 30, tzinfo=UTC))
+    assert len(m.drain_completed_minutes(datetime(2026, 1, 1, 10, 1, tzinfo=UTC))) == 1
+    m.observe("predict", 200, 1.0, [], now=datetime(2026, 1, 1, 10, 0, 50, tzinfo=UTC))  # clock went back
+    rows = m.drain_completed_minutes(datetime(2026, 1, 1, 10, 2, tzinfo=UTC))
+    assert [(r.minute.minute, r.count) for r in rows] == [(1, 1)]

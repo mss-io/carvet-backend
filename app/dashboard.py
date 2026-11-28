@@ -93,9 +93,11 @@ def _input_mix(conn, since: datetime, index: SearchIndex, card: ModelCard) -> di
                 if abs(s["logged_share"] - s["training_share"]) > DRIFT_POINTS:
                     flags.append(f"{field}:{value}")
     mix["drift_flags"] = flags
-    # Top makes only for display; drift flags above were computed over every make.
+    # Top makes for display, plus every flagged make, so a warning always has a row to point at.
     top = sorted(mix["make"].items(), key=lambda kv: (-kv[1]["logged_share"], kv[0]))[:TOP_MAKES]
-    mix["make"] = dict(sorted(top))
+    flagged = {f.split(":", 1)[1] for f in flags if f.startswith("make:")}
+    shown = dict(top) | {k: v for k, v in mix["make"].items() if k in flagged}
+    mix["make"] = dict(sorted(shown.items()))
     return mix
 
 
@@ -228,6 +230,7 @@ _WHOLE_TEXT = {
     "body:json_invalid": "The request was not valid JSON",
     "body:model_attributes_type": "The request body was not a JSON object",
     "not_found": "Someone opened an address that does not exist",
+    "vehicle_not_found": "Someone looked up a car name that does not exist",
     "method_not_allowed": "The request used the wrong method",
     "too_large": "The request was too large",
     "rate_limited": "Too many requests from one place",

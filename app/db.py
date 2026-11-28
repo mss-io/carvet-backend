@@ -36,7 +36,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects import mysql
-from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError, TimeoutError as PoolTimeoutError
+from sqlalchemy.exc import DBAPIError, IntegrityError, InterfaceError, OperationalError
 
 from app.recording import NullRecorder, PredictionRecord, Recorder
 
@@ -166,8 +166,10 @@ class DbRecorder:
 
         pymysql raises OperationalError for many server answers too (unknown column, missing grant,
         lock wait timeout, deadlock); the server is up then, so those count as bad-row failures.
+        A pool timeout means every pooled connection is busy: the DB is slow, not gone, so it is a
+        dropped write as well, not an outage.
         """
-        if isinstance(exc, (InterfaceError, PoolTimeoutError)):
+        if isinstance(exc, InterfaceError):
             return True
         if isinstance(exc, DBAPIError) and exc.connection_invalidated:
             return True
@@ -297,8 +299,18 @@ class DbRecorder:
                 }
                 for r in rows
             ]
-            with self.engine.begin() as conn:
-                conn.execute(insert(request_metrics), values)
+            try:
+                with self.engine.begin() as conn:
+                    conn.execute(insert(request_metrics), values)
+            except IntegrityError:
+                # One row already exists (the wall clock stepped back over a flushed minute): insert
+                # row by row so that duplicate is the only one dropped, not the whole batch.
+                for value in values:
+                    try:
+                        with self.engine.begin() as conn:
+                            conn.execute(insert(request_metrics).values(**value))
+                    except IntegrityError as exc:
+                        self._fail("request_metrics", exc)
             self._mark_ok()
             return True
         except Exception as exc:
@@ -306,6 +318,8 @@ class DbRecorder:
             return False
 
     def purge_older_than(self, days: int) -> int:
+        if self._status == "down":
+            return 0  # the retry thread will bring it back; housekeeping is not a request write
         try:
             cutoff = _naive_utc(datetime.now(UTC)) - timedelta(days=days)
             total = 0
@@ -330,6 +344,9 @@ def make_recorder(db_url: str) -> Recorder:
         engine = create_engine(
             db_url,
             pool_pre_ping=True,
+            # Background writes run on AnyIO's 40 worker threads: give each of them a connection.
+            pool_size=10,
+            max_overflow=30,
             pool_timeout=5,
             pool_recycle=1800,
             connect_args={"connect_timeout": 3, "read_timeout": 5, "write_timeout": 5},

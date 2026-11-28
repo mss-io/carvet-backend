@@ -158,3 +158,15 @@ def test_unpickles_exactly_the_hashed_bytes(fake_models_dir, monkeypatch):
     monkeypatch.setattr("joblib.load", swap_then_load)
     b = load_bundle(fake_models_dir, "v1")
     assert b.card.version == "v1"
+
+
+def test_card_must_have_a_co2_factor_for_every_fuel_type(fake_models_dir):
+    _rewrite_card(fake_models_dir, lambda c: c["co2_factors"].pop(next(k for k in c["co2_factors"] if k != "X")))
+    with pytest.raises(ModelIntegrityError, match="co2_factors"):
+        load_bundle(fake_models_dir, "v1")
+
+
+def test_card_must_have_category_counts_for_every_category(fake_models_dir):
+    _rewrite_card(fake_models_dir, lambda c: c["category_counts"].pop("Transmission"))
+    with pytest.raises(ModelIntegrityError, match="category_counts"):
+        load_bundle(fake_models_dir, "v1")

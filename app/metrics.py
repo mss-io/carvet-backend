@@ -12,7 +12,7 @@ import time
 from collections import Counter, deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 from fastapi import FastAPI
@@ -69,6 +69,9 @@ class Metrics:
         # Set when nothing flushes (DB disabled): completed minutes are dropped on observe, so
         # _minutes stays bounded. Totals are kept either way.
         self.discard_completed = False
+        # Newest minute handed out by drain_completed_minutes. If the wall clock steps back, a
+        # request for a drained minute counts in the next minute, so no (minute, route) is written twice.
+        self._drained_upto: datetime | None = None
 
     def observe(
         self,
@@ -80,6 +83,8 @@ class Metrics:
     ) -> None:
         minute = _minute(now or datetime.now(UTC))
         with self._lock:
+            if self._drained_upto is not None and minute <= self._drained_upto:
+                minute = self._drained_upto + timedelta(minutes=1)
             self._totals.setdefault(route, _Bucket()).add(status, latency_ms, error_codes)
             self._minutes.setdefault((minute, route), _Bucket()).add(status, latency_ms, error_codes)
             if self.discard_completed:
@@ -108,6 +113,8 @@ class Metrics:
         rows: list[MetricsRow] = []
         with self._lock:
             done = sorted(k for k in self._minutes if k[0] < current)
+            if done:
+                self._drained_upto = max(self._drained_upto or done[-1][0], done[-1][0])
             for key in done:
                 b = self._minutes.pop(key)
                 p50, p95 = b.percentiles()

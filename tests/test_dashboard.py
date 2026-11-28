@@ -178,7 +178,8 @@ def test_top_makes_capped_but_drift_uses_all(seeded, sqlite_recorder, client):
             _pred(index, make=f"MAKE{i:02d}") for i in range(12)
         ])
     mix = seeded(1)["input_mix"]
-    assert len(mix["make"]) == 10
+    flagged = {f.split(":", 1)[1] for f in mix["drift_flags"] if f.startswith("make:")}
+    assert len(mix["make"]) == len({f"MAKE{i:02d}" for i in range(10)} | flagged)  # top 10 + every flagged make
     assert len(mix["fuel_type"]) >= 1 and "2020-2024" in mix["model_year"]
     # every make is ~8% logged vs 0% training: not drifting; make one huge and one rare drifting
     with sqlite_recorder.engine.begin() as conn:
@@ -186,8 +187,8 @@ def test_top_makes_capped_but_drift_uses_all(seeded, sqlite_recorder, client):
         conn.execute(insert(prediction_log), [_pred(index, make=f"TOP{i}") for i in range(10)] * 5
                      + [_pred(index, make="Toyota")] * 40)
     mix = seeded(1)["input_mix"]
-    assert len(mix["make"]) == 10
-    assert "make:Toyota" in mix["drift_flags"]
+    assert "make:Toyota" in mix["drift_flags"] and "Toyota" in mix["make"]
+    assert len(mix["make"]) >= 10
 
 
 @pytest.mark.parametrize("target", ["bucket_traffic", "route_totals", "summarize", "activity_series"])
@@ -356,3 +357,22 @@ def test_query_parameter_codes_are_told_apart(admin_client):
     assert "make:missing" in codes["predict"]["error_codes"]
     assert describe_error("query.make:missing") == "Make was missing (in a search or car lookup)"
     assert describe_error("query.q:query_length") == "Search text was too short or too long"
+
+
+def test_unknown_car_lookup_has_its_own_code(admin_client):
+    r = admin_client.get("/vehicles", params={"make": "Toyota", "model": "Corola", "year": 2020})
+    assert r.status_code == 404 and r.json()["detail"][0]["type"] == "not_found"  # contract unchanged
+    codes = admin_client.app.state.metrics.snapshot()["routes"]["vehicles"]["error_codes"]
+    assert codes == {"vehicle_not_found": 1}
+    assert describe_error("vehicle_not_found") == "Someone looked up a car name that does not exist"
+
+
+def test_flagged_makes_are_always_shown(seeded, sqlite_recorder, client):
+    index = client.app.state.search
+    with sqlite_recorder.engine.begin() as conn:
+        conn.execute(prediction_log.delete())
+        conn.execute(insert(prediction_log), [_pred(index, make=f"TOP{i}") for i in range(12)] * 5)
+    mix = seeded(1)["input_mix"]
+    flagged = [f.split(":", 1)[1] for f in mix["drift_flags"] if f.startswith("make:")]
+    assert flagged, "the fake training makes should drift against TOP0..TOP11"
+    assert all(m in mix["make"] for m in flagged)

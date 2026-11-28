@@ -1,8 +1,9 @@
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Query, Request
 from fastapi.exceptions import RequestValidationError
 
+from app.errors import error_response
 from app.search import MAX_LIMIT, prepare_query
 
 router = APIRouter()
@@ -45,5 +46,8 @@ def search(
 def vehicles(request: Request, make: str, model: str, year: int) -> dict:
     rows = request.app.state.search.variants(make, model, year)
     if rows is None:
-        raise HTTPException(status_code=404, detail="Unknown make or model.")
+        # Same response as any 404, but its own metrics code: an unknown car name is a user lookup,
+        # not someone opening an address that does not exist.
+        request.state.error_codes = ["vehicle_not_found"]
+        return error_response(404, [{"loc": [], "msg": "Unknown make or model.", "type": "not_found"}])
     return {"results": [r.to_api() for r in rows]}

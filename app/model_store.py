@@ -235,6 +235,13 @@ def load_bundle(models_dir: Path, version: str) -> ModelBundle:
         raise
     except Exception as e:
         raise ModelIntegrityError(f"model file {card.model_file} is not a usable pipeline: {e}") from e
+    # Every value a request may use must be covered by the card, or a request would fail with 500.
+    missing_co2 = sorted(set(allowed.categories["fuel_type"]) - set(card.co2_factors))
+    if missing_co2:
+        raise ModelIntegrityError(f"card co2_factors has no factor for fuel types {missing_co2}")
+    missing_counts = [FIELD_TO_COLUMN[f] for f in CATEGORY_FIELDS if FIELD_TO_COLUMN[f] not in card.category_counts]
+    if missing_counts:
+        raise ModelIntegrityError(f"card category_counts has no counts for {missing_counts}")
     bundle = ModelBundle(card=card, pipeline=pipeline, allowed=allowed, version_dir=version_dir)
 
     ref = card.reference  # 6
