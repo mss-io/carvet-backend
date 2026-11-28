@@ -1,0 +1,99 @@
+import numpy as np
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.main import create_app
+from app.model_store import sha256_file
+
+MODEL_DIR = "models/v1"
+REFERENCE_SHA = "f18867f934473c3e598a9054683072e82acd0aa99c425de389bef4e99b059d65"
+
+TOYOTA = {
+    "model_year": 2026,
+    "make": "Toyota",
+    "vehicle_class": "Sport utility vehicle: Small",
+    "engine_size_l": 2.5,
+    "cylinders": 4,
+    "transmission": "AV",
+    "fuel_type": "X",
+}
+
+
+@pytest.fixture(scope="module")
+def real_client():
+    with TestClient(create_app(Settings(db_url=""))) as c:
+        yield c
+
+
+def test_reference_prediction(real_client):
+    r = real_client.post("/predict", json=TOYOTA).json()
+    assert (r["fuel_l_100km"], r["co2_g_km"]) == (5.83, 134)
+
+
+def test_golden(real_client):
+    b = real_client.app.state.bundle
+    g = pd.read_csv(f"{MODEL_DIR}/golden_v1.csv")
+    preds = b.pipeline.predict(g[b.card.features])
+    assert np.max(np.abs(preds - g["prediction"])) <= 1e-6
+
+
+def test_card_pins(real_client):
+    card = real_client.app.state.bundle.card
+    assert sha256_file(Settings().models_dir / "v1" / card.model_file) == card.sha256
+    assert card.equivalence_check.reference_sha256 == REFERENCE_SHA
+    assert card.equivalence_check.allclose is True
+    assert card.equivalence_check.note is None
+
+
+def test_category_sizes(real_client):
+    allowed = real_client.app.state.bundle.allowed
+    sizes = {k: len(v) for k, v in allowed.categories.items()}
+    assert sizes == {"make": 56, "vehicle_class": 17, "transmission": 30, "fuel_type": 5}
+    assert tuple(allowed.numeric["model_year"]) == (1995.0, 2026.0)
+
+
+@pytest.mark.parametrize(
+    "q,make,model_contains",
+    [
+        ("toyta rav4", "Toyota", "RAV4"),
+        ("hundai", "Hyundai", ""),
+        ("f150", "Ford", "F-150"),
+        ("crv", "Honda", "CR-V"),
+        ("chevy silverado", "Chevrolet", "Silverado"),
+        ("vw golf", "Volkswagen", "Golf"),
+    ],
+)
+def test_real_typos(real_client, q, make, model_contains):
+    res = real_client.get("/search", params={"q": q}).json()["results"]
+    assert any(h["make"] == make and model_contains in h["model"] for h in res[:3])
+
+
+def _hummer_row():
+    v = pd.read_csv(f"{MODEL_DIR}/carvet_vehicles_v1.csv")
+    row = v[v["Make"] == "Hummer"].iloc[0]
+    return {
+        "model_year": int(row["Model year"]),
+        "make": "Hummer",
+        "vehicle_class": row["Vehicle class"],
+        "engine_size_l": float(row["Engine size (L)"]),
+        "cylinders": int(row["Cylinders"]),
+        "transmission": row["Transmission"],
+        "fuel_type": row["Fuel type"],
+    }
+
+
+@pytest.mark.parametrize(
+    "change,code",
+    [
+        ({"fuel_type": "N"}, ("fuel_type", "low_data")),
+        (None, ("make", "low_data")),
+        ({"fuel_type": "E"}, ("fuel_type", "note")),
+    ],
+)
+def test_real_warnings(real_client, change, code):
+    body = _hummer_row() if change is None else {**TOYOTA, **change}
+    r = real_client.post("/predict", json=body)
+    assert r.status_code == 200, r.text
+    assert code in [(w["field"], w["code"]) for w in r.json()["warnings"]]

@@ -1,0 +1,25 @@
+meta {
+  name: 2. Internal dashboard
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/internal/dashboard
+  body: none
+  auth: none
+}
+
+headers {
+  Host: {{adminHost}}
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.status).to.equal(200);
+  });
+  test("HTML page", function () {
+    expect(res.headers["content-type"]).to.contain("text/html");
+    expect(res.body).to.contain("Carvet monitoring");
+  });
+}

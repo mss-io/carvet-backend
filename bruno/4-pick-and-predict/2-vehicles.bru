@@ -1,0 +1,47 @@
+meta {
+  name: 2. Vehicles for the picked name
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/vehicles?make={{pickedMake}}&model={{pickedModel}}&year={{pickedYear}}
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  if (!bru.getVar("pickedMake")) {
+    throw new Error('Run "1. Search" in this folder first: it picks the vehicle.');
+  }
+}
+
+script:post-response {
+  // Remember the first variant for the predict request.
+  const v = (res.body.results || [])[0];
+  if (v) {
+    bru.setVar("vehicle", JSON.stringify(v));
+  }
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.status).to.equal(200);
+  });
+  test("variants of the picked name and year", function () {
+    expect(res.body.results).to.not.be.empty;
+    res.body.results.forEach(function (v) {
+      expect(v.make).to.equal(bru.getVar("pickedMake"));
+      expect(v.model).to.equal(bru.getVar("pickedModel"));
+      expect(String(v.model_year)).to.equal(bru.getVar("pickedYear"));
+    });
+  });
+  test("variant shape", function () {
+    const v = res.body.results[0];
+    expect(v).to.include.all.keys(
+      "vehicle_id", "model_year", "make", "model", "vehicle_class",
+      "engine_size_l", "cylinders", "transmission", "fuel_type", "official"
+    );
+    expect(v.official).to.include.all.keys("fuel_l_100km", "co2_g_km");
+  });
+}

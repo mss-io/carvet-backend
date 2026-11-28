@@ -1,0 +1,21 @@
+meta {
+  name: 3. Search 422 query too short
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/search?q=a
+  body: none
+  auth: none
+}
+
+tests {
+  test("status 422", function () {
+    expect(res.status).to.equal(422);
+  });
+  test("query_length", function () {
+    expect(res.body.detail[0].type).to.equal("query_length");
+    expect(res.body.detail[0].loc).to.deep.equal(["query", "q"]);
+  });
+}

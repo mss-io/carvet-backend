@@ -1,0 +1,41 @@
+meta {
+  name: 3. Predict the picked vehicle
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/predict
+  body: json
+  auth: none
+}
+
+script:pre-request {
+  // Build the body from the variant saved by "2. Vehicles for the picked name".
+  if (!bru.getVar("vehicle")) {
+    throw new Error('Run "1. Search" and "2. Vehicles" in this folder first: they pick the vehicle.');
+  }
+  const v = JSON.parse(bru.getVar("vehicle"));
+  req.setBody({
+    model_year: v.model_year,
+    make: v.make,
+    vehicle_class: v.vehicle_class,
+    engine_size_l: v.engine_size_l,
+    cylinders: v.cylinders,
+    transmission: v.transmission,
+    fuel_type: v.fuel_type,
+    vehicle_id: v.vehicle_id,
+  });
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.status).to.equal(200);
+  });
+  test("prediction is close to the official rating", function () {
+    const v = JSON.parse(bru.getVar("vehicle"));
+    expect(res.body.fuel_l_100km).to.be.a("number");
+    expect(res.body.co2_g_km).to.be.a("number");
+    expect(Math.abs(res.body.fuel_l_100km - v.official.fuel_l_100km)).to.be.below(3);
+  });
+}

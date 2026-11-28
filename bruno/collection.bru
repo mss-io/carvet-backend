@@ -1,0 +1,9 @@
+script:pre-request {
+  // Only the tunnel environment defines these two variables, so local and homelab send nothing extra.
+  const id = bru.getEnvVar("accessClientId");
+  const secret = bru.getEnvVar("accessClientSecret");
+  if (id && secret) {
+    req.setHeader("CF-Access-Client-Id", id);
+    req.setHeader("CF-Access-Client-Secret", secret);
+  }
+}

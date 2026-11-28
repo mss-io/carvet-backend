@@ -1,0 +1,24 @@
+meta {
+  name: 1. Health
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/health
+  body: none
+  auth: none
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.status).to.equal(200);
+  });
+  test("model is loaded and verified", function () {
+    expect(res.body.status).to.equal("ok");
+    expect(res.body.model_version).to.equal("v1");
+    expect(res.body.model_sha256_ok).to.equal(true);
+    expect(res.body.search_rows).to.be.above(0);
+    expect(res.body.db).to.be.oneOf(["ok", "disabled"]);
+  });
+}

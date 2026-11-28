@@ -1,0 +1,201 @@
+Model year,Make,Vehicle class,Engine size (L),Cylinders,Transmission,Fuel type,prediction
+2007,Jaguar,Full-size,4.2,8,A6,Z,12.557165145874023
+2018,Chevrolet,Subcompact,1.4,4,AV,X,6.91450309753418
+1998,Chevrolet,Two-seater,5.7,8,M6,Z,12.702003479003906
+2012,Volkswagen,Compact,2.0,4,M5,X,8.828974723815918
+2016,Porsche,Minicompact,3.4,6,AM7,Z,10.251471519470215
+2018,Toyota,Sport utility vehicle: Standard,3.5,6,AS8,X,10.669591903686523
+2022,Kia,Compact,1.6,4,AV1,X,6.87747049331665
+2013,Toyota,Mid-size,2.5,4,AV,X,5.726958751678467
+2025,Porsche,Minicompact,3.0,6,AM8,Z,11.566254615783691
+2020,Kia,Sport utility vehicle: Small,3.8,6,AS8,X,11.474865913391113
+2000,Buick,Full-size,3.8,6,A4,Z,12.481793403625488
+2020,Lexus,Sport utility vehicle: Small,2.0,4,AS6,Z,9.719711303710938
+2009,Saab,Compact,2.0,4,AS6,Z,11.100940704345703
+2014,Porsche,Sport utility vehicle: Standard,3.0,6,A8,D,9.965164184570312
+2023,Ram,Pickup truck: Standard,3.6,6,A8,X,11.469149589538574
+2009,Pontiac,Compact,3.6,6,AS6,X,11.264252662658691
+2025,Honda,Sport utility vehicle: Small,1.5,4,AV,X,7.965457439422607
+2018,Ford,Mid-size,2.0,4,AS6,X,9.183246612548828
+2005,Chevrolet,Pickup truck: Standard,5.3,8,A4,X,15.630487442016602
+2018,Toyota,Compact,1.5,4,A4,X,7.263223171234131
+2008,Mercedes-Benz,Two-seater,6.0,12,AS5,Z,17.328170776367188
+2017,Jaguar,Full-size,5.0,8,AS8,Z,13.228056907653809
+2018,Alfa Romeo,Two-seater,1.8,4,AM6,Z,8.432120323181152
+2001,Toyota,Pickup truck: Standard,3.4,6,A4,X,14.847209930419922
+2006,Ford,Van: Cargo,5.4,8,A4,X,16.767425537109375
+2011,Dodge,Mid-size,2.0,4,AV,X,9.088896751403809
+2015,Ford,Compact,2.0,4,AS6,X,8.377676010131836
+2004,Mitsubishi,Minicompact,3.0,6,AS4,Z,11.49587631225586
+2020,Nissan,Station wagon: Small,2.0,4,AV8,X,8.492789268493652
+2023,Volvo,Station wagon: Mid-size,2.0,4,AS8,Z,9.309805870056152
+2012,Nissan,Subcompact,3.5,6,M6,X,10.812289237976074
+2007,Mazda,Mid-size,2.3,4,M6,Z,11.563081741333008
+2001,Dodge,Pickup truck: Standard,5.9,8,A4,X,18.511335372924805
+2012,Dodge,Full-size,3.6,6,A5,E,15.729208946228027
+2011,Ford,Van: Passenger,6.8,10,A5,X,21.416744232177734
+2025,Volkswagen,Compact,2.0,4,AM7,X,8.412900924682617
+2014,Buick,Compact,2.4,4,AS6,X,9.264293670654297
+2015,Hyundai,Mid-size,1.8,4,AS6,X,7.552748203277588
+1995,Saturn,Subcompact,1.9,4,A4,X,9.164752960205078
+2024,Toyota,Sport utility vehicle: Small,2.5,4,AS8,X,8.307665824890137
+2021,Porsche,Two-seater,2.0,4,AM7,Z,9.91555118560791
+1999,Ford,Sport utility vehicle,5.0,8,A4,X,16.794084548950195
+2016,Cadillac,Compact,3.6,6,M6,Z,12.556578636169434
+2011,Hyundai,Compact,1.6,4,M5,X,7.8462934494018555
+2003,Nissan,Pickup truck: Standard,2.4,4,M5,X,11.64734172821045
+1999,Dodge,Sport utility vehicle,3.9,6,A4,X,14.983756065368652
+2023,Ford,Pickup truck: Standard,5.0,8,AS10,E,17.52157974243164
+1998,Ford,Van: Passenger,5.4,8,A4,X,18.20980453491211
+1998,Saab,Mid-size,2.3,4,M5,X,11.34528923034668
+2005,BMW,Minicompact,3.2,6,AM6,Z,13.28915023803711
+2025,Toyota,Compact,1.8,4,AV,X,5.185821056365967
+2013,Mazda,Compact,1.5,4,M5,X,7.17626953125
+2012,Lincoln,Sport utility vehicle,5.4,8,A6,E,21.686155319213867
+2008,Chevrolet,Sport utility vehicle,6.0,8,A4,Z,16.964740753173828
+2019,Volkswagen,Compact,2.0,4,AS6,X,8.502116203308105
+2012,Ford,Compact,2.0,4,AS6,X,8.348869323730469
+2011,Acura,Compact,2.4,4,AS5,Z,9.631146430969238
+2014,Buick,Compact,2.0,4,AS6,Z,9.937481880187988
+2001,Toyota,Sport utility vehicle,2.0,4,A4,X,10.920309066772461
+2017,Volkswagen,Compact,2.0,4,M6,X,8.678889274597168
+2015,Dodge,Mid-size,2.0,4,M6,X,8.242106437683105
+2013,Lexus,Subcompact,2.5,6,AS6,Z,9.800922393798828
+2025,Chevrolet,Sport utility vehicle: Standard,5.3,8,A10,X,14.42605209350586
+2012,Aston Martin,Minicompact,5.9,12,AS6,Z,16.029027938842773
+2003,GMC,Van: Cargo,5.3,8,A4,X,17.22825050354004
+2016,Lexus,Sport utility vehicle: Small,2.5,4,AV6,X,7.4236016273498535
+1995,Ford,Subcompact,2.5,6,M5,Z,11.472707748413086
+2016,Hyundai,Full-size,2.4,4,AS6,X,8.493661880493164
+2001,GMC,Van: Cargo,4.3,6,A4,X,15.045064926147461
+2002,Ford,Full-size,4.6,8,A4,N,14.240930557250977
+2002,Volkswagen,Compact,2.8,6,A4,X,12.09270191192627
+2007,Chevrolet,Compact,1.6,4,M5,X,8.83756160736084
+2016,Dodge,Mid-size,5.7,8,M6,X,12.99409294128418
+1995,Plymouth,Minivan,3.8,6,A4,X,13.795774459838867
+2013,Cadillac,Compact,2.0,4,AS6,Z,9.763802528381348
+2006,Ferrari,Mid-size,5.7,12,AS6,Z,20.376985549926758
+2016,Ford,Pickup truck: Standard,3.5,6,AS6,X,12.58402156829834
+2021,Bugatti,Two-seater,8.0,16,AM7,Z,23.928279876708984
+2011,Nissan,Pickup truck: Small,2.5,4,M5,X,11.369196891784668
+2013,Toyota,Sport utility vehicle: Small,2.7,4,AS6,X,10.269305229187012
+2015,Dodge,Full-size,3.6,6,A8,X,10.625160217285156
+2006,Subaru,Sport utility vehicle,2.5,4,A4,X,10.838817596435547
+2015,Volkswagen,Compact,2.0,4,M5,X,8.571002960205078
+2002,Chrysler,Mid-size,2.7,6,A4,X,11.462362289428711
+2002,Buick,Mid-size,3.1,6,A4,X,11.331548690795898
+2005,Mercedes-Benz,Station wagon: Mid-size,3.2,6,A5,Z,12.311235427856445
+2015,BMW,Two-seater,3.0,6,M6,Z,10.732987403869629
+1996,Mercedes-Benz,Full-size,4.2,8,A5,Z,14.438775062561035
+2010,Volvo,Compact,2.4,5,M5,X,10.15046501159668
+2004,Suzuki,Sport utility vehicle,2.7,6,A5,X,13.35854721069336
+2018,Ford,Pickup truck: Standard,5.0,8,AS10,E,18.15129852294922
+2016,FIAT,Minicompact,1.4,4,M5,X,7.313137054443359
+1998,Infiniti,Mid-size,4.1,8,A4,Z,13.100685119628906
+2010,Audi,Subcompact,2.0,4,AS6,Z,9.81119155883789
+2026,Ford,Pickup truck: Standard,5.2,8,AS10,Z,19.971323013305664
+2004,Volvo,Station wagon: Mid-size,2.5,5,AS5,Z,11.978509902954102
+2007,Nissan,Pickup truck: Standard,2.5,4,M5,X,11.340168952941895
+2017,Ford,Pickup truck: Standard,2.7,6,AS6,X,11.56863021850586
+2012,Mazda,Mid-size,2.5,4,AS5,X,9.170548439025879
+2022,GMC,Sport utility vehicle: Standard,5.3,8,A10,X,14.413517951965332
+2014,Infiniti,Mid-size,5.6,8,AS7,Z,12.54723072052002
+1998,Mercedes-Benz,Full-size,5.0,8,A5,Z,15.159106254577637
+2007,Chevrolet,Pickup truck: Standard,2.9,4,A4,X,13.25687313079834
+2010,Mazda,Pickup truck: Small,2.3,4,M5,X,10.218626976013184
+2017,Mercedes-Benz,Subcompact,2.0,4,AS7,Z,8.996028900146484
+2010,BMW,Sport utility vehicle,4.4,8,A6,Z,15.820547103881836
+2016,Ford,Compact,1.0,3,M6,X,6.9428839683532715
+2025,Hyundai,Mid-size,2.0,4,AV1,X,6.743541717529297
+2005,Saab,Station wagon: Small,2.5,4,A4,X,11.236542701721191
+2013,Mercedes-Benz,Compact,3.5,6,AS7,Z,10.235686302185059
+1997,Dodge,Van: Passenger,5.2,8,A4,X,18.03154945373535
+2023,Jeep,Sport utility vehicle: Small,3.6,6,M6,X,12.153939247131348
+2009,Subaru,Station wagon: Small,2.5,4,M5,X,10.365750312805176
+2001,Ford,Van: Passenger,4.2,6,A4,X,16.34987449645996
+2001,Mercedes-Benz,Minicompact,4.3,8,A5,Z,13.12878131866455
+2018,Audi,Subcompact,2.0,4,AM6,X,9.026609420776367
+2008,Volvo,Station wagon: Small,2.4,5,AS5,Z,10.65169620513916
+2024,Mazda,Sport utility vehicle: Small,2.5,4,AS6,X,9.05569076538086
+2018,Chevrolet,Sport utility vehicle: Small,1.5,4,A6,X,8.557618141174316
+2010,Mercedes-Benz,Station wagon: Small,2.0,4,M6,Z,9.855757713317871
+2016,Chevrolet,Compact,1.4,4,AS6,X,7.587501049041748
+2013,Volvo,Mid-size,3.0,6,AS6,X,11.15255355834961
+2017,Maserati,Mid-size,3.0,6,AS8,Z,12.51418685913086
+2010,Chevrolet,Pickup truck: Standard,5.3,8,A6,X,13.758576393127441
+2024,Audi,Sport utility vehicle: Standard,4.0,8,AS8,Z,14.357487678527832
+2011,Chevrolet,Van: Passenger,4.8,8,A6,X,17.73438835144043
+2026,Ford,Sport utility vehicle: Small,2.5,4,AV,X,6.021094799041748
+2005,Honda,Compact,1.3,4,M5,X,6.297309875488281
+2018,Volkswagen,Station wagon: Small,1.8,4,AM6,X,9.211141586303711
+2011,Chevrolet,Sport utility vehicle,3.6,6,A6,X,12.390915870666504
+2005,Mercedes-Benz,Subcompact,5.4,8,A7,Z,13.521735191345215
+2026,Subaru,Sport utility vehicle: Small,2.5,4,AV8,X,8.524325370788574
+2011,BMW,Full-size,6.0,12,A8,Z,15.360679626464844
+2009,Chevrolet,Full-size,3.5,6,A4,E,13.772354125976562
+2017,Chrysler,Minivan,3.6,6,A9,X,11.012591361999512
+2016,Mercedes-Benz,Two-seater,2.0,4,A9,Z,8.688701629638672
+2004,Ford,Full-size,4.6,8,A4,X,13.046565055847168
+2021,Ford,Subcompact,2.3,4,AS10,X,10.222479820251465
+2022,Mazda,Sport utility vehicle: Small,2.5,4,AS6,X,9.2420015335083
+1999,GMC,Pickup truck: Small,2.2,4,A4,X,12.046048164367676
+2011,Ford,Pickup truck: Small,4.0,6,A5,X,14.490204811096191
+2005,Volvo,Mid-size,2.9,6,AS4,Z,12.333905220031738
+2017,Toyota,Pickup truck: Small,3.5,6,M6,X,12.707818031311035
+2009,BMW,Subcompact,3.0,6,M6,Z,11.463759422302246
+1996,Saturn,Compact,1.9,4,A4,X,9.184150695800781
+2025,Subaru,Sport utility vehicle: Small,2.0,4,AV8,X,8.172439575195312
+2006,Chevrolet,Subcompact,2.4,4,A4,Z,9.708002090454102
+2004,Ford,Compact,2.0,4,A4,X,9.371565818786621
+1996,Ford,Station wagon: Small,1.9,4,M5,X,8.24893856048584
+2013,Chevrolet,Mid-size,2.5,4,AS6,X,8.615071296691895
+2015,Toyota,Mid-size,3.5,6,AS6,X,9.752386093139648
+1995,Buick,Station wagon: Mid-size,3.1,6,A4,X,11.999348640441895
+2017,Ford,Mid-size,2.0,4,M6,X,9.129959106445312
+2009,Lincoln,Full-size,4.6,8,A4,X,12.965397834777832
+2009,Pontiac,Compact,2.4,4,AS6,X,9.443316459655762
+1997,Audi,Compact,2.8,6,M5,Z,12.013011932373047
+2004,Volvo,Compact,2.5,5,AS5,Z,11.641196250915527
+2010,Hyundai,Subcompact,3.8,6,AS6,X,11.464607238769531
+2013,Lincoln,Mid-size,2.0,4,AV,X,6.14720344543457
+2010,Cadillac,Sport utility vehicle,3.0,6,AS6,X,11.974055290222168
+2010,Cadillac,Sport utility vehicle,2.8,6,AS6,Z,13.143582344055176
+2007,Chrysler,Full-size,3.5,6,AS5,X,12.6366548538208
+2001,Mazda,Pickup truck: Standard,4.0,6,A5,X,15.06061840057373
+2019,BMW,Subcompact,3.0,6,M6,Z,11.377974510192871
+1996,Ford,Subcompact,4.6,8,A4,X,13.067561149597168
+2010,Aston Martin,Minicompact,5.9,12,AS6,Z,16.28327178955078
+2010,MINI,Subcompact,1.6,4,M6,Z,7.905792236328125
+2015,Infiniti,Mid-size,5.6,8,AS7,Z,12.471567153930664
+2023,Kia,Sport utility vehicle: Small,2.0,4,AV8,X,8.023601531982422
+2019,GMC,Pickup truck: Standard,5.3,8,A6,X,13.88000774383545
+2007,Chevrolet,Station wagon: Small,2.0,4,M5,X,9.933106422424316
+2016,Ford,Full-size,3.5,6,AS6,E,15.470786094665527
+2018,Chevrolet,Sport utility vehicle: Small,1.5,4,A6,X,8.557618141174316
+1997,Ford,Minivan,3.0,6,A4,X,13.439901351928711
+2021,Infiniti,Sport utility vehicle: Standard,5.6,8,AS7,Z,15.091580390930176
+2006,Dodge,Pickup truck: Standard,4.7,8,A5,E,25.105682373046875
+2003,Volvo,Compact,2.3,5,AS5,Z,11.428576469421387
+2023,Bentley,Sport utility vehicle: Standard,6.0,12,AS8,Z,16.40151596069336
+2017,Porsche,Sport utility vehicle: Small,3.6,6,A7,Z,12.377083778381348
+2018,Audi,Sport utility vehicle: Standard,3.0,6,AS8,Z,11.865233421325684
+2026,Infiniti,Sport utility vehicle: Standard,2.0,4,AS9,Z,10.454726219177246
+2022,Cadillac,Sport utility vehicle: Small,2.0,4,AS9,Z,9.707601547241211
+2011,Bentley,Subcompact,6.0,12,AS6,Z,17.412099838256836
+2007,Volvo,Sport utility vehicle,2.5,5,AS5,Z,12.902789115905762
+1999,Jeep,Sport utility vehicle,4.0,6,M5,X,13.890969276428223
+2005,Ford,Sport utility vehicle,3.0,6,AV,X,12.18514347076416
+2019,GMC,Pickup truck: Standard,5.3,8,A8,X,13.153544425964355
+2006,Chevrolet,Pickup truck: Standard,2.8,4,A4,X,13.355284690856934
+2019,Chevrolet,Sport utility vehicle: Standard,5.3,8,A6,E,18.430620193481445
+2018,Chevrolet,Sport utility vehicle: Standard,3.6,6,AS9,X,11.377718925476074
+2024,Mitsubishi,Sport utility vehicle: Small,2.0,4,AV6,X,8.885866165161133
+2019,Volvo,Mid-size,2.0,4,AS8,Z,9.313700675964355
+2014,Toyota,Pickup truck: Small,4.0,6,M6,X,13.666114807128906
+2010,BMW,Full-size,4.4,8,A6,Z,13.866504669189453
+2009,Mercedes-Benz,Compact,6.0,12,AS5,Z,17.625844955444336
+2002,Toyota,Full-size,3.0,6,A4,X,10.873066902160645
+2021,Porsche,Sport utility vehicle: Standard,4.0,8,AS8,Z,14.07486343383789
+1997,Mercury,Compact,2.5,6,M5,X,11.270593643188477
+2008,Acura,Sport utility vehicle,2.3,4,AS5,Z,12.40347671508789
+2003,Ford,Two-seater,3.9,8,AS5,Z,13.196158409118652

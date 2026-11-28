@@ -1,0 +1,30 @@
+meta {
+  name: 2. Meta
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/meta
+  body: none
+  auth: none
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.status).to.equal(200);
+  });
+  test("ranges and categories", function () {
+    expect(res.body.model_version).to.equal("v1");
+    expect(res.body.fields.model_year.min).to.equal(1995);
+    expect(res.body.fields.model_year.max).to.equal(2026);
+    expect(res.body.fields.make.values).to.include("Toyota");
+    expect(res.body.fields.fuel_type.values).to.have.members(["D", "E", "N", "X", "Z"]);
+    expect(res.body.fields.fuel_type.labels).to.have.property("X");
+  });
+  test("accuracy and CO2 factors", function () {
+    expect(res.body.accuracy.typical_rmse).to.be.a("number");
+    expect(res.body.accuracy.summary).to.be.a("string");
+    expect(res.body.co2_factors).to.have.property("X");
+  });
+}

@@ -1,0 +1,37 @@
+meta {
+  name: 1. Search (toyta rav4)
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/search?q=toyta rav4
+  body: none
+  auth: none
+}
+
+script:post-response {
+  // Remember the first Toyota RAV4 hit for the next requests.
+  const hit = (res.body.results || []).find((r) => r.make === "Toyota" && r.model.includes("RAV4"));
+  if (hit) {
+    bru.setVar("pickedMake", hit.make);
+    bru.setVar("pickedModel", hit.model);
+    bru.setVar("pickedYear", String(hit.years[hit.years.length - 1]));
+  }
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.status).to.equal(200);
+  });
+  test("Toyota RAV4 is in the top 3", function () {
+    expect(res.body.query).to.equal("toyta rav4");
+    const top = res.body.results.slice(0, 3);
+    expect(top.some((r) => r.make === "Toyota" && r.model.includes("RAV4"))).to.equal(true);
+  });
+  test("result shape", function () {
+    const r = res.body.results[0];
+    expect(r).to.have.all.keys("make", "model", "score", "years");
+    expect(r.years).to.be.an("array").that.is.not.empty;
+  });
+}

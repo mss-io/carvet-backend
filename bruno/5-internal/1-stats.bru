@@ -1,0 +1,25 @@
+meta {
+  name: 1. Internal stats
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/internal/stats
+  body: none
+  auth: none
+}
+
+headers {
+  Host: {{adminHost}}
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.status).to.equal(200);
+  });
+  test("counters", function () {
+    expect(res.body.since).to.be.a("string");
+    expect(res.body.routes).to.be.an("object");
+  });
+}

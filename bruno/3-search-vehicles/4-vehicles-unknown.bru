@@ -1,0 +1,20 @@
+meta {
+  name: 4. Vehicles 404 unknown name
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/vehicles?make=Nope&model=Nothing&year=2026
+  body: none
+  auth: none
+}
+
+tests {
+  test("status 404", function () {
+    expect(res.status).to.equal(404);
+  });
+  test("not_found", function () {
+    expect(res.body.detail[0].type).to.equal("not_found");
+  });
+}

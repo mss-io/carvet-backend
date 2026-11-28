@@ -1,0 +1,20 @@
+meta {
+  name: 1. Search gibberish (qqqqqq)
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/search?q=qqqqqq
+  body: none
+  auth: none
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.status).to.equal(200);
+  });
+  test("empty results", function () {
+    expect(res.body.results).to.deep.equal([]);
+  });
+}

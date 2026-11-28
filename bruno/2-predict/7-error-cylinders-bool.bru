@@ -1,0 +1,34 @@
+meta {
+  name: 7. Predict 422 cylinders true
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/predict
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "model_year": 2026,
+    "make": "Toyota",
+    "vehicle_class": "Sport utility vehicle: Small",
+    "engine_size_l": 2.5,
+    "cylinders": true,
+    "transmission": "AV",
+    "fuel_type": "X"
+  }
+}
+
+tests {
+  test("status 422", function () {
+    expect(res.status).to.equal(422);
+  });
+  test("int_type on cylinders", function () {
+    const d = res.body.detail[0];
+    expect(d.loc).to.deep.equal(["body", "cylinders"]);
+    expect(d.type).to.equal("int_type");
+  });
+}
