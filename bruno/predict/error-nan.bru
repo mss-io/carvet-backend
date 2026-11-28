@@ -1,0 +1,40 @@
+meta {
+  name: Predict 422 NaN engine size
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/predict
+  body: text
+  auth: none
+}
+
+headers {
+  Content-Type: application/problem+json
+}
+
+body:text {
+  {"model_year": 2026, "make": "Toyota", "vehicle_class": "Sport utility vehicle: Small", "engine_size_l": NaN, "cylinders": 4, "transmission": "AV", "fuel_type": "X"}
+}
+
+tests {
+  test("status 422", function () {
+    expect(res.status).to.equal(422);
+  });
+  test("finite_number on engine_size_l", function () {
+    const d = res.body.detail[0];
+    expect(d.loc).to.deep.equal(["body", "engine_size_l"]);
+    expect(d.type).to.equal("finite_number");
+  });
+}
+
+docs {
+  Bruno quotes a text body when the content type is exactly application/json, so a "+json" type
+  is used to send the raw NaN. FastAPI treats it as JSON.
+}
+
+docs {
+  Bruno quotes a text body when the content type is exactly application/json, so a "+json" type
+  is used to send the raw NaN. FastAPI treats it as JSON.
+}

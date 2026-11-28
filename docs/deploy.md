@@ -131,6 +131,15 @@ curl -s localhost:8000/health
 
 Expected: `"status":"ok"`, `"model_sha256_ok":true` and `"db":"ok"`. Without a database the value is `"db":"disabled"`. Then open `https://carvet-admin.<domain>/internal/dashboard` and sign in.
 
+Smoke test of the whole API through the tunnel, from a machine where `bruno/.env` is filled in (see the README, "Manual API testing with Bruno"):
+
+```bash
+cd bruno
+npx @usebruno/cli@4.4.0 run health-meta predict search-vehicles -r --env tunnel
+```
+
+Expected: every request and test passes. `/internal/*` is skipped because `carvet-admin.<domain>` needs an email login.
+
 Useful commands: `docker compose ps` (shows health), `docker compose logs -f api`.
 
 ## Rollback

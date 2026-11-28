@@ -15,6 +15,28 @@ Plan: [docs/superpowers/plans/2026-11-28-backend-v1.md](docs/superpowers/plans/2
 
 XGBoost needs OpenMP. Run `brew install libomp`, or the tests fail to import xgboost. Linux and the Docker image need nothing extra (the image installs libgomp1).
 
+## Manual API testing with Bruno
+
+The `bruno/` folder is a [Bruno](https://www.usebruno.com/) collection that calls every endpoint by hand, so you can test the API before the frontend is wired up. It is not run in CI; pytest stays the gate.
+
+1. Install the Bruno app and open the `bruno/` folder as a collection, or use the CLI without installing anything (Node.js needed). The CLI version is pinned: `@usebruno/cli@4.4.0`.
+2. Copy the variable names: `cp bruno/.env.example bruno/.env`, then fill in what you need. `bruno/.env` is git-ignored. The `local` environment needs no values.
+3. Pick an environment and run it:
+
+```bash
+# local: start the API with CARVET_ADMIN_HOST=localhost first (the admin host of this environment)
+cd bruno
+npx @usebruno/cli@4.4.0 run -r --env local
+```
+
+| Environment | Target | Notes |
+|---|---|---|
+| `local` | `http://localhost:8000` | Run the API with `CARVET_ADMIN_HOST=localhost`. |
+| `homelab` | `HOMELAB_BASE_URL`, straight to the VM | `/internal/*` requests send `Host: ADMIN_HOST`, which must equal the server's `CARVET_ADMIN_HOST`. |
+| `tunnel` | `TUNNEL_BASE_URL` (`https://api.<domain>`) | Sends `CF-Access-Client-Id` and `CF-Access-Client-Secret` from `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` on every request. `/internal/*` is not reachable here, so run only the other folders: `npx @usebruno/cli@4.4.0 run health-meta predict search-vehicles -r --env tunnel`. |
+
+The access headers are added by a pre-request script in `bruno/collection.bru`, only when both variables are set, so `local` and `homelab` send nothing extra. In the search folder, run the requests in order: the search result is saved in Bruno variables and reused by the `/vehicles` and `/predict` requests after it.
+
 ## Deploy
 
 Container, database, Cloudflare and backup steps are in [docs/deploy.md](docs/deploy.md).

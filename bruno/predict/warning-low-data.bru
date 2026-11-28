@@ -1,0 +1,33 @@
+meta {
+  name: Predict low-data warning (fuel N)
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/predict
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "model_year": 2026,
+    "make": "Toyota",
+    "vehicle_class": "Sport utility vehicle: Small",
+    "engine_size_l": 2.5,
+    "cylinders": 4,
+    "transmission": "AV",
+    "fuel_type": "N"
+  }
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.status).to.equal(200);
+  });
+  test("low_data warning on fuel_type", function () {
+    const w = res.body.warnings.find((x) => x.field === "fuel_type" && x.code === "low_data");
+    expect(w).to.not.equal(undefined);
+  });
+}

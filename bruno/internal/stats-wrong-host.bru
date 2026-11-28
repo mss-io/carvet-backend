@@ -1,0 +1,24 @@
+meta {
+  name: Internal stats without the admin Host (404)
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/internal/stats
+  body: none
+  auth: none
+}
+
+headers {
+  Host: not-the-admin-host.invalid
+}
+
+tests {
+  test("status 404", function () {
+    expect(res.status).to.equal(404);
+  });
+  test("not_found", function () {
+    expect(res.body.detail[0].type).to.equal("not_found");
+  });
+}

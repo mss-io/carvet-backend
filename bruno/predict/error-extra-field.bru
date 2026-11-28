@@ -1,0 +1,35 @@
+meta {
+  name: Predict 422 extra field
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/predict
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "model_year": 2026,
+    "make": "Toyota",
+    "vehicle_class": "Sport utility vehicle: Small",
+    "engine_size_l": 2.5,
+    "cylinders": 4,
+    "transmission": "AV",
+    "fuel_type": "X",
+    "color": "red"
+  }
+}
+
+tests {
+  test("status 422", function () {
+    expect(res.status).to.equal(422);
+  });
+  test("extra_forbidden on color", function () {
+    const d = res.body.detail[0];
+    expect(d.loc).to.deep.equal(["body", "color"]);
+    expect(d.type).to.equal("extra_forbidden");
+  });
+}

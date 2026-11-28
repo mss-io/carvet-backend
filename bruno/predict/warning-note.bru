@@ -1,0 +1,33 @@
+meta {
+  name: Predict note warning (fuel E)
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/predict
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "model_year": 2026,
+    "make": "Toyota",
+    "vehicle_class": "Sport utility vehicle: Small",
+    "engine_size_l": 2.5,
+    "cylinders": 4,
+    "transmission": "AV",
+    "fuel_type": "E"
+  }
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.status).to.equal(200);
+  });
+  test("note warning on fuel_type", function () {
+    const w = res.body.warnings.find((x) => x.field === "fuel_type" && x.code === "note");
+    expect(w).to.not.equal(undefined);
+  });
+}

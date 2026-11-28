@@ -1,0 +1,36 @@
+meta {
+  name: Predict 422 miscased make
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/predict
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "model_year": 2026,
+    "make": "toyota",
+    "vehicle_class": "Sport utility vehicle: Small",
+    "engine_size_l": 2.5,
+    "cylinders": 4,
+    "transmission": "AV",
+    "fuel_type": "X"
+  }
+}
+
+tests {
+  test("status 422", function () {
+    expect(res.status).to.equal(422);
+  });
+  test("unknown_category with hint", function () {
+    const d = res.body.detail[0];
+    expect(d.loc).to.deep.equal(["body", "make"]);
+    expect(d.type).to.equal("unknown_category");
+    expect(d.ctx.hint).to.equal("Toyota");
+    expect(d.msg).to.contain("Did you mean 'Toyota'?");
+  });
+}

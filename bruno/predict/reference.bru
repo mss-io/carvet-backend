@@ -1,0 +1,35 @@
+meta {
+  name: Predict reference
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/predict
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "model_year": 2026,
+    "make": "Toyota",
+    "vehicle_class": "Sport utility vehicle: Small",
+    "engine_size_l": 2.5,
+    "cylinders": 4,
+    "transmission": "AV",
+    "fuel_type": "X"
+  }
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.status).to.equal(200);
+  });
+  test("reference values and no warnings", function () {
+    expect(res.body.fuel_l_100km).to.equal(5.83);
+    expect(res.body.co2_g_km).to.equal(134);
+    expect(res.body.model_version).to.equal("v1");
+    expect(res.body.warnings).to.deep.equal([]);
+  });
+}
