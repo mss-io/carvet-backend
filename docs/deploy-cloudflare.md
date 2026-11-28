@@ -47,9 +47,12 @@ Service tokens do not use a user seat.
 
 1. Go to **Zero Trust > Access controls > Applications** and select **Add an application**.
 2. Keep the **Self-hosted and private** tab. The buttons under it (**Private destinations**, **Workers**, **Public DNS**, **Service auth**) only show example setups and choose nothing. **Service auth** shows the one this app follows: a machine with a service token, a Service Auth policy, then a public hostname. Select **Continue with Self-hosted and private**.
-3. **Application name:** `Carvet API`.
-4. **Destination:** add a public hostname: subdomain `carvet-api`, domain `<domain>`, path empty. It is a public hostname because the tunnel route (section 4 below) publishes it in your DNS.
-5. Add one policy:
+
+The page **Create new self-hosted application** opens on the **Application details** tab. Fill it in from top to bottom:
+
+3. **Destinations.** The page starts with an empty **Private IPs** row. Do not fill it in. Select **Add public hostname** and enter subdomain `carvet-api`, domain `<domain>`, path empty. If the page lets you remove the empty Private IP row, remove it; a blank row can block **Create**. Use a public hostname, not a private one: the tunnel route (section 4 below) publishes it in your DNS, and private destinations only work for devices running the Cloudflare One Client, which the Worker cannot use.
+4. **Allow access through browser-based RDP, SSH, or VNC sessions:** leave it **Off**.
+5. **Access policies.** Select **Create new policy**. Policies are reusable objects, so the policy is created on its own and then attached to this app:
 
    | Field | Value |
    |---|---|
@@ -57,15 +60,18 @@ Service tokens do not use a user seat.
    | Action | **Service Auth** |
    | Include | Selector **Service Token**, value `carvet-worker` |
 
-   Do not add an Allow or Bypass policy here. With Service Auth only, a request without the token never reaches the API.
-6. Login methods and session duration do not matter for a token-only app; keep the defaults. Save.
+   Save the policy, come back to the app, and pick `Worker service token` in **Add current policies** if it is not attached yet. Do not attach an Allow or Bypass policy here. With Service Auth only, a request without the token never reaches the API.
+6. **Authentication (Identity):** keep the defaults (**Accept all available identity providers** on, **Apply instant authentication** off, **Authenticate with Cloudflare One Client** off). A token-only app never shows a login page, so these settings do not matter here.
+7. **Preview** should now show the policy and the destination `carvet-api.<domain>`. If it says "No policies added" or "No destinations assigned", go back to step 3 or 5.
+8. **Details:** Name `Carvet API`. **Session Duration:** keep 24 hours.
+9. Leave the **Additional settings** tab on its defaults and select **Create**.
 
 ## 3. Access app for `carvet-admin.<domain>`
 
 1. **Add an application** again, keep **Self-hosted and private**, and select **Continue with Self-hosted and private**. (Its **Public DNS** example matches this app: logged-in people, an Allow policy, a public hostname.)
-2. **Application name:** `Carvet admin`.
-3. **Destination:** add a public hostname: subdomain `carvet-admin`, domain `<domain>`, path empty.
-4. Add one policy:
+2. **Destinations:** **Add public hostname** with subdomain `carvet-admin`, domain `<domain>`, path empty. Leave or remove the empty Private IP row as in section 2.
+3. **Allow access through browser-based RDP, SSH, or VNC sessions:** **Off**.
+4. **Access policies:** **Create new policy**:
 
    | Field | Value |
    |---|---|
@@ -73,8 +79,11 @@ Service tokens do not use a user seat.
    | Action | **Allow** |
    | Include | Selector **Emails**, one value per team member (or **Emails ending in** `@<school-domain>` if everyone uses a school address) |
 
-5. **Login methods:** One-time PIN is enough: Access emails a code to the address. Add Google or GitHub later if you connect them.
-6. **Session duration:** 24 hours is a good default. Save.
+   Attach it with **Add current policies** if needed. Do not attach `Worker service token` here: the admin pages are for people only.
+5. **Authentication (Identity):** keep **Accept all available identity providers** on. With only the default One-time PIN login, Access emails a code to the address. Turning on **Apply instant authentication** skips the login-method choice when only one method exists, which is handy with One-time PIN only. Leave **Authenticate with Cloudflare One Client** off.
+6. **Preview:** the `Team` policy and `carvet-admin.<domain>`.
+7. **Details:** Name `Carvet admin`. **Session Duration:** 24 hours is a good default (how long a login lasts).
+8. Leave **Additional settings** on its defaults and select **Create**.
 
 Seats on the free plan:
 
