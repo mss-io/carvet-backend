@@ -26,10 +26,15 @@ def _set_codes(request: Request, codes: list[str]) -> None:
     request.state.error_codes = codes
 
 
+QUERY_FIELDS = frozenset({"q", "year", "make", "model", "limit"})
+
+
 def _code(loc: list[Any], type_: str) -> str:
     # loc[-1] can be client-controlled (extra keys, JSON offsets); only known fields are kept.
     if len(loc) > 1 and loc[-1] in PredictRequest.model_fields:
         return f"{loc[-1]}:{type_}"
+    if len(loc) == 2 and loc[0] == "query" and loc[1] in QUERY_FIELDS:
+        return f"{loc[1]}:{type_}"
     return f"body:{type_}" if loc else type_
 
 

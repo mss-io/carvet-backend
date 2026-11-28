@@ -21,6 +21,11 @@ def predict(req: PredictRequest, request: Request, background_tasks: BackgroundT
     co2 = bundle.co2_for(fuel, req.fuel_type)
     warnings = warnings_for(req, bundle.card)
     codes = ",".join(f"{w.field}:{w.code}" for w in warnings) or None
+    vehicle_id = None
+    if req.vehicle_id is not None:
+        row = request.app.state.search.get(req.vehicle_id)
+        if row is not None and row.inputs() == inputs:
+            vehicle_id = req.vehicle_id
     latency_ms = (time.perf_counter() - started) * 1000
     rec = PredictionRecord(
         created_at=datetime.now(UTC),
@@ -30,7 +35,7 @@ def predict(req: PredictRequest, request: Request, background_tasks: BackgroundT
         co2_pred=co2,
         warning_codes=codes,
         latency_ms=latency_ms,
-        vehicle_id=None,  # T5 fills this in
+        vehicle_id=vehicle_id,  # kept only when the row's 7 inputs equal the request's
     )
     background_tasks.add_task(request.app.state.recorder.record_prediction, rec)
     return {

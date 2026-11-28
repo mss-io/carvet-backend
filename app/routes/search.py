@@ -1,0 +1,48 @@
+from typing import Annotated
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+
+from app.search import MAX_LIMIT, normalize
+from app.search_aliases import apply_aliases
+
+router = APIRouter()
+
+MIN_QUERY, MAX_QUERY = 2, 50
+
+
+@router.get("/search")
+def search(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    q: str,
+    year: int | None = None,
+    make: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = MAX_LIMIT,
+) -> dict:
+    query = q.strip()
+    if not MIN_QUERY <= len(query) <= MAX_QUERY:
+        raise RequestValidationError([{
+            "loc": ("query", "q"),
+            "msg": f"Search text must be {MIN_QUERY} to {MAX_QUERY} characters.",
+            "type": "query_length",
+            "ctx": {"min": MIN_QUERY, "max": MAX_QUERY},
+        }])
+    hits, best = request.app.state.search.search(query, year=year, make=make, limit=limit)
+    normalized = normalize(apply_aliases(normalize(query)))
+    if not hits and normalized:
+        background_tasks.add_task(request.app.state.recorder.record_search_miss, normalized, best)
+    return {
+        "query": query,
+        "results": [
+            {"make": h.make, "model": h.model, "score": h.score, "years": h.years} for h in hits
+        ],
+    }
+
+
+@router.get("/vehicles")
+def vehicles(request: Request, make: str, model: str, year: int) -> dict:
+    rows = request.app.state.search.variants(make, model, year)
+    if rows is None:
+        raise HTTPException(status_code=404, detail="Unknown make or model.")
+    return {"results": [r.to_api() for r in rows]}

@@ -8,7 +8,8 @@ from app.config import Settings
 from app.errors import error_response, register_error_handlers
 from app.model_store import load_bundle
 from app.recording import NullRecorder
-from app.routes import predict
+from app.routes import predict, search
+from app.search import SearchIndex, load_vehicles, validate_vehicle_rows
 
 MAX_BODY_BYTES = 2048
 
@@ -69,7 +70,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Fail closed: any integrity error propagates and the server does not start.
-        app.state.bundle = load_bundle(settings.models_dir, settings.model_version)
+        bundle = load_bundle(settings.models_dir, settings.model_version)
+        card = bundle.card
+        rows = load_vehicles(bundle.version_dir / card.vehicles_file, card.vehicles_sha256)  # 6.4 step 7
+        validate_vehicle_rows(rows, bundle.allowed)
+        app.state.bundle = bundle
+        app.state.search = SearchIndex(rows)
         yield
 
     docs_kwargs = (
@@ -83,6 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_error_handlers(app)
     app.add_middleware(BodyLimitMiddleware)
     app.include_router(predict.router)
+    app.include_router(search.router)
     return app
 
 

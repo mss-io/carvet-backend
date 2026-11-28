@@ -45,9 +45,13 @@ def capture_recorder(client):
     class Capture(NullRecorder):
         def __init__(self):
             self.records = []
+            self.misses = []
 
         def record_prediction(self, rec):
             self.records.append(rec)
+
+        def record_search_miss(self, query, best_score):
+            self.misses.append((query, best_score))
 
     rec = Capture()
     client.app.state.recorder = rec
