@@ -56,3 +56,8 @@ def capture_recorder(client):
     rec = Capture()
     client.app.state.recorder = rec
     return rec.records
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"

@@ -1,4 +1,10 @@
+import asyncio
+import contextlib
+import json
+import logging
 import time
+import uuid
+from datetime import UTC, datetime
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -7,10 +13,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import Settings
 from app.db import make_recorder
+from app.logging_setup import ACCESS_LOGGER, configure_logging
 from app.errors import error_response, register_error_handlers
+from app.metrics import KNOWN_ROUTES, Metrics, flush_loop
 from app.model_store import load_bundle
 from app.recording import NullRecorder
-from app.routes import health, meta, predict, search
+from app.routes import health, internal, meta, predict, search
 from app.search import SearchIndex, load_vehicles, validate_vehicle_rows
 
 MAX_BODY_BYTES = 2048
@@ -66,8 +74,64 @@ class BodyLimitMiddleware:
         await self.app(scope, replay_receive, send)
 
 
+class MetricsMiddleware:
+    """Outermost: counts and logs every HTTP request, including 404/413/422 and unhandled 500s."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        start = time.perf_counter()
+        status: int | None = None
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        except Exception:
+            # ServerErrorMiddleware (outside us) turns this into the 500 response.
+            status = 500
+            scope.setdefault("state", {}).setdefault("error_codes", ["internal_error"])
+            raise
+        finally:
+            if status is not None:
+                self._record(scope, status, (time.perf_counter() - start) * 1000)
+
+    @staticmethod
+    def _record(scope: Scope, status: int, latency_ms: float) -> None:
+        try:
+            route_obj = scope.get("route")
+            first = getattr(route_obj, "path", "").strip("/").split("/")[0]
+            route = first if first in KNOWN_ROUTES else "other"
+            codes = list(scope.get("state", {}).get("error_codes", []))
+            app = scope["app"]
+            app.state.metrics.observe(route, status, latency_ms, codes)
+            headers = {k: v for k, v in scope["headers"] if k == b"cf-ray"}
+            request_id = headers.get(b"cf-ray", b"").decode("latin-1")[:64] or uuid.uuid4().hex
+            bundle = getattr(app.state, "bundle", None)
+            line = {
+                "ts": datetime.now(UTC).isoformat(),
+                "request_id": request_id,
+                "route": route,
+                "status": status,
+                "latency_ms": round(latency_ms, 2),
+                "model_version": bundle.card.version if bundle else None,
+            }
+            logging.getLogger(ACCESS_LOGGER).info(json.dumps(line))
+        except Exception:
+            logging.getLogger("carvet.metrics").exception("metrics middleware failed")
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
+    configure_logging(settings.log_level)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -81,9 +145,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.search = SearchIndex(rows)
         recorder = make_recorder(settings.db_url)
         app.state.recorder = recorder
+        flusher = None
+        if recorder.status != "disabled":
+            flusher = asyncio.create_task(flush_loop(app))
         try:
             yield
         finally:
+            if flusher is not None:
+                flusher.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await flusher
             close = getattr(recorder, "close", None)
             if close:
                 close()  # stops the DB retry thread and disposes the pool
@@ -96,12 +167,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Carvet", lifespan=lifespan, **docs_kwargs)
     app.state.settings = settings
     app.state.recorder = NullRecorder()
+    app.state.metrics = Metrics()
     register_error_handlers(app)
     app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(MetricsMiddleware)  # added last = outermost
     app.include_router(predict.router)
     app.include_router(search.router)
     app.include_router(meta.router)
     app.include_router(health.router)
+    app.include_router(internal.router)
     return app
 
 
