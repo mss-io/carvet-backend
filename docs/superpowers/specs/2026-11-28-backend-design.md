@@ -611,6 +611,8 @@ From then on, the hash in the card is the pin. Re-running the notebook again lat
 which only reaches the backend as a reviewed PR (and becomes a new version if its predictions differ).
 
 ### Frontend (`carvet-frontend`)
+A ready-to-paste prompt for an agent in the frontend repo, with the verified API contract, Worker rules, local development and a done-when list: `docs/frontend-integration-prompt.md`.
+
 1. Remove `city` and `hwy` from the `Prediction` type and the predict results panel. The compare page keeps the official dataset values.
 2. Load the predict dropdowns and ranges from `GET /api/meta` instead of `stats.json`.
 3. Call `POST /api/predict` with snake_case fields, use `fuel_l_100km` / `co2_g_km`, and handle 422 `detail` errors per field (show the hint).
