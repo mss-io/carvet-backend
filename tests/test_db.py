@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import StaticPool
 
 from app.config import Settings
@@ -125,16 +126,38 @@ def test_non_sqlalchemy_errors_are_swallowed(sqlite_recorder):
     bad.created_at = "not a datetime"  # type: ignore[assignment]
     sqlite_recorder.record_prediction(bad)
     sqlite_recorder.write_metrics([object()])
-    assert sqlite_recorder.failures == 2 and sqlite_recorder.status == "down"
+    assert sqlite_recorder.failures == 2 and sqlite_recorder.status == "ok"  # not connectivity errors
+
+
+def test_integrity_error_counts_but_stays_ok(sqlite_recorder):
+    minute = datetime(2026, 11, 28, 10, 5, tzinfo=UTC)
+    sqlite_recorder.write_metrics([MetricsRow(minute, "predict", 1, 1, 0, 0)])
+    sqlite_recorder.write_metrics([MetricsRow(minute, "predict", 1, 1, 0, 0)])  # duplicate key
+    assert sqlite_recorder.failures == 1
+    assert sqlite_recorder.status == "ok"
+    assert sqlite_recorder._thread is None
+
+
+def test_empty_error_codes_is_sql_null(sqlite_recorder):
+    minute = datetime(2026, 11, 28, 10, 5, tzinfo=UTC)
+    sqlite_recorder.write_metrics([MetricsRow(minute, "health", 1, 1, 0, 0)])
+    with sqlite_recorder.engine.connect() as conn:
+        n = conn.execute(select(request_metrics).where(request_metrics.c.error_codes.is_(None))).all()
+    assert len(n) == 1
 
 
 def test_retry_recovers_and_close_stops_thread():
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     metadata.create_all(engine)
     rec = DbRecorder(engine, retry_interval_s=0.01)
-    bad = sample_record()
-    bad.created_at = "x"  # type: ignore[assignment]
-    rec.record_prediction(bad)  # fails -> down -> retry thread pings the healthy engine
+    real_begin = engine.begin
+
+    def flaky_begin():
+        engine.begin = real_begin  # fail once, then behave
+        raise OperationalError("INSERT", {}, Exception("lost connection"))
+
+    engine.begin = flaky_begin
+    rec.record_prediction(sample_record())  # fails -> down -> retry thread pings the healthy engine
     rec._thread.join(timeout=5)
     assert rec.status == "ok" and rec.failures == 1
     rec.close()

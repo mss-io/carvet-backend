@@ -33,6 +33,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects import mysql
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 
 from app.recording import NullRecorder, PredictionRecord, Recorder
 
@@ -85,7 +86,7 @@ request_metrics = Table(
     Column("status_5xx", Integer, nullable=False),
     Column("p50_ms", Double, nullable=True),
     Column("p95_ms", Double, nullable=True),
-    Column("error_codes", JSON, nullable=True),
+    Column("error_codes", JSON(none_as_null=True), nullable=True),
     Column("db_write_failures", Integer, nullable=False, server_default="0"),
 )
 
@@ -128,21 +129,32 @@ class DbRecorder:
     # -- health tracking -------------------------------------------------
 
     def _mark_ok(self) -> None:
-        self._status = "ok"
+        with self._lock:
+            self._status = "ok"
 
     def _mark_down(self) -> None:
-        self._status = "down"
         with self._lock:
+            self._status = "down"
             if self._stop.is_set() or (self._thread is not None and self._thread.is_alive()):
                 return
             self._thread = threading.Thread(target=self._retry_loop, name="carvet-db-retry", daemon=True)
             self._thread.start()
 
-    def _fail(self, table: str) -> None:
+    @staticmethod
+    def _is_connectivity_error(exc: Exception) -> bool:
+        if isinstance(exc, (OperationalError, InterfaceError)):
+            return True
+        return isinstance(exc, DBAPIError) and bool(exc.connection_invalidated)
+
+    def _fail(self, table: str, exc: Exception) -> None:
         # Log the table name only: never request data (the exception text may echo parameters).
         logger.error("db write failed", extra={"table": table}, exc_info=False)
-        self.failures += 1
-        self._mark_down()
+        with self._lock:
+            self.failures += 1
+        # Only connectivity errors mean "down"; a bad row (IntegrityError, DataError, TypeError)
+        # is counted and logged but must not flip /health or start the retry.
+        if self._is_connectivity_error(exc):
+            self._mark_down()
 
     def ping(self) -> bool:
         try:
@@ -200,8 +212,8 @@ class DbRecorder:
             with self.engine.begin() as conn:
                 conn.execute(insert(prediction_log).values(**values))
             self._mark_ok()
-        except Exception:
-            self._fail("prediction_log")
+        except Exception as exc:
+            self._fail("prediction_log", exc)
 
     def record_search_miss(self, query: str, best_score: float | None) -> None:
         try:
@@ -214,8 +226,8 @@ class DbRecorder:
                     )
                 )
             self._mark_ok()
-        except Exception:
-            self._fail("search_miss")
+        except Exception as exc:
+            self._fail("search_miss", exc)
 
     def write_metrics(self, rows: list) -> None:
         if not rows:
@@ -239,8 +251,8 @@ class DbRecorder:
             with self.engine.begin() as conn:
                 conn.execute(insert(request_metrics), values)
             self._mark_ok()
-        except Exception:
-            self._fail("request_metrics")
+        except Exception as exc:
+            self._fail("request_metrics", exc)
 
     def purge_older_than(self, days: int) -> int:
         try:
@@ -255,8 +267,8 @@ class DbRecorder:
                     total += conn.execute(delete(table).where(col < cutoff)).rowcount
             self._mark_ok()
             return total
-        except Exception:
-            self._fail("purge")
+        except Exception as exc:
+            self._fail("purge", exc)
             return 0
 
 
