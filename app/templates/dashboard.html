@@ -38,22 +38,32 @@
   .menu a { padding: .45rem .6rem; border-radius: 8px; color: var(--ink-2); text-decoration: none; font-size: .9rem; font-weight: 500; white-space: nowrap; }
   .menu a:hover, .menu a:focus-visible { color: var(--ink); background: var(--page); }
   .menu a.active { color: var(--ink); background: var(--page); box-shadow: inset 0 -2px 0 var(--s1); }
-  .user { display: flex; align-items: center; gap: .65rem; margin-left: auto; white-space: nowrap; }
+  .user { position: relative; margin-left: auto; }
+  .user > summary { list-style: none; display: flex; align-items: center; gap: .35rem; padding: .2rem .35rem .2rem .2rem;
+                    border-radius: 999px; cursor: pointer; color: var(--ink-2); font-size: inherit; }
+  .user > summary::-webkit-details-marker { display: none; }
+  .user > summary:hover, .user > summary:focus-visible, .user[open] > summary { background: var(--page); color: var(--ink); }
+  .user > summary .chevron { width: 14px; height: 14px; transition: transform .15s; }
+  .user[open] > summary .chevron { transform: rotate(180deg); }
   .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: none;
             background: var(--s1); color: #fff; font-weight: 700; font-size: .9rem; }
-  .user .email { color: var(--ink-2); font-size: .85rem; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; }
-  .logout { display: inline-flex; align-items: center; gap: .35rem; padding: .35rem .8rem; border: 1px solid var(--axis); border-radius: 8px;
-            color: var(--ink); text-decoration: none; background: var(--surface); font-size: .85rem; font-weight: 500; }
-  .logout svg { width: 14px; height: 14px; }
-  .logout:hover, .logout:focus-visible { border-color: var(--ink); }
-  @media (max-width: 1320px) { .user .email { display: none; } }
+  .user-panel { position: absolute; right: 0; top: calc(100% + .4rem); z-index: 20; width: max-content; min-width: 15rem; max-width: min(22rem, calc(100vw - 2rem));
+                background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: .35rem;
+                box-shadow: 0 8px 24px rgba(0,0,0,.14); }
+  .user-panel .row { display: flex; align-items: center; gap: .6rem; padding: .55rem .65rem; border-radius: 6px; }
+  .user-panel .row + .row { border-top: 1px solid var(--grid); border-radius: 0 0 6px 6px; }
+  .user-panel .who { flex-direction: column; align-items: flex-start; gap: .1rem; }
+  .user-panel .who .label { color: var(--ink-2); font-size: .78rem; }
+  .user-panel .who .email { color: var(--ink); font-size: .9rem; font-weight: 600; overflow-wrap: anywhere; }
+  .user-panel a.row { color: var(--ink); text-decoration: none; font-size: .9rem; font-weight: 500; }
+  .user-panel a.row:hover, .user-panel a.row:focus-visible { background: var(--page); outline: none; }
+  .user-panel a.row svg { width: 16px; height: 16px; color: var(--ink-2); }
   @media (max-width: 1100px) {
     .topbar-inner { flex-wrap: wrap; gap: 0 1rem; padding: .4rem 1rem 0; }
     .menu { order: 3; flex-basis: 100%; margin: 0 -1rem; padding: 0 1rem .4rem; }
   }
   @media (max-width: 760px) {
     .menu { -webkit-mask-image: linear-gradient(to right, #000 80%, transparent); mask-image: linear-gradient(to right, #000 80%, transparent); }
-    .user .email { display: none; }
   }
   .page-head { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: end; justify-content: space-between; margin-bottom: 1.25rem; }
   h1 { font-size: 1.6rem; margin: 0; }
@@ -113,11 +123,16 @@
     </nav>
     {% endif %}
     {% if user_email %}
-    <div class="user">
-      <span class="avatar" title="Signed in as {{ user_email }}" aria-hidden="true">{{ user_email[0]|upper }}</span>
-      <span class="email" title="{{ user_email }}">{{ user_email }}</span>
-      <a class="logout" href="/cdn-cgi/access/logout"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1H6M10.5 11l3-3-3-3M13.5 8H6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Log out</a>
-    </div>
+    <details class="user">
+      <summary aria-label="Account menu for {{ user_email }}">
+        <span class="avatar" aria-hidden="true">{{ user_email[0]|upper }}</span>
+        <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </summary>
+      <div class="user-panel">
+        <div class="row who"><span class="label">Signed in as</span><span class="email">{{ user_email }}</span></div>
+        <a class="row logout" href="/cdn-cgi/access/logout"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1H6M10.5 11l3-3-3-3M13.5 8H6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Log out</a>
+      </div>
+    </details>
     {% endif %}
   </div>
 </header>
@@ -313,6 +328,17 @@
   </table></div>
 </details>
 
+<script>
+(function () {
+  // Account dropdown: close on a click outside it or on Escape (and give focus back to its button).
+  const menu = document.querySelector("details.user");
+  if (!menu) return;
+  document.addEventListener("click", (e) => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && menu.open) { menu.open = false; menu.querySelector("summary").focus(); }
+  });
+})();
+</script>
 <script>
 (function () {
   // Highlight the menu item of the section under the top bar: the last heading that has scrolled past it.
