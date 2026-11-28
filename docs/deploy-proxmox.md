@@ -44,9 +44,11 @@ chmod 600 .env
 Edit `.env`: set `CARVET_ENV=prod`, `CARVET_ADMIN_HOST=carvet-admin.<domain>` and
 `CARVET_DB_URL=mysql+pymysql://carvet_app:<password>@<ct-ip>/carvet`. Never commit `.env`.
 
+Percent-encode the password before putting it in a DB URL, because `@ / : #` and similar characters break the URL. For example: `python3 -c "import urllib.parse; print(urllib.parse.quote(input(), safe=''))"`, then paste the output as `<password>`. The same applies to the admin password in the migration URL below.
+
 ## MySQL CT
 
-Check the version first. The migrations need MySQL 8 or MariaDB 10.5 or newer:
+Check the version first. The migrations and the monitoring report (`scripts/monitoring_report.sql` uses `JSON_TABLE`) need MySQL 8.0.14 or newer, or MariaDB 10.6 or newer:
 
 ```bash
 mysql --version
@@ -149,6 +151,8 @@ Every model version is inside the image, so rolling back the model needs no rebu
 1. Set `CARVET_MODEL_VERSION=<previous>` in `.env`.
 2. Run `docker compose up -d`.
 
+Model-only rollback works only between versions that use the same ML library pins. If the pins differ, roll back the code instead (the startup version check refuses a mismatch).
+
 To roll back code, `git checkout <previous-commit>`, then `docker compose build && docker compose up -d`.
 
 New model versions (for example v2): the notebook produces the 4 files. Add them under `models/v2/`, update the ML library pins only if the model card says so, open a PR, wait for CI (golden test for v2), merge, deploy, then switch the env var. The ML libraries change only together with a new model version.
@@ -157,17 +161,38 @@ New model versions (for example v2): the notebook produces the 4 files. Add them
 
 Run the backup on the MySQL CT, or wherever the existing DB backups run. If the CT already has dump-based backups, add `carvet` to them instead.
 
-1. Put credentials for a read-only backup user in `~/.my.cnf` (mode 600) under `[client]`. The script never takes passwords as arguments.
-2. Add a nightly cron line (`crontab -e`):
+1. Create a read-only backup user (as an admin user on the CT). `mysqldump --single-transaction --no-tablespaces` needs only SELECT on the tables, plus SHOW VIEW and TRIGGER if the schema ever gains views or triggers. `LOCK TABLES` is not needed with `--single-transaction`, and `--no-tablespaces` avoids the PROCESS privilege:
+
+```sql
+CREATE USER 'carvet_backup'@'localhost' IDENTIFIED BY '<backup-password>';
+GRANT SELECT, SHOW VIEW, TRIGGER ON carvet.* TO 'carvet_backup'@'localhost';
+```
+
+2. Put the credentials in `~/.my.cnf` of the user that runs the cron job, then `chmod 600 ~/.my.cnf`. The script never takes passwords as arguments:
 
 ```
-15 2 * * * /opt/carvet-backend/scripts/backup_mysql.sh /var/backups/carvet >> /var/log/carvet-backup.log 2>&1
+[client]
+user=carvet_backup
+password=<backup-password>
 ```
 
-The script runs `mysqldump --single-transaction carvet | gzip` into `/var/backups/carvet/carvet-<date>.sql.gz` and deletes dumps older than 14 days.
+3. Put the script on the CT. From the API VM: `ssh <ct-user>@<ct-ip> mkdir -p /opt/carvet-backup`, then `scp scripts/backup_mysql.sh <ct-user>@<ct-ip>:/opt/carvet-backup/` and `chmod +x /opt/carvet-backup/backup_mysql.sh` on the CT. Copy-pasting the file content also works.
+4. Add a nightly cron line (`crontab -e` on the CT):
 
-3. Copy the dumps to the Proxmox backup storage, for example by adding `/var/backups/carvet` to the existing backup job, or with `rsync -a /var/backups/carvet/ <backup-host>:<backup-path>/`.
-4. Test a restore once: `gunzip -c carvet-<date>.sql.gz | mysql carvet_restore_test`.
+```
+15 2 * * * /opt/carvet-backup/backup_mysql.sh /var/backups/carvet >> /var/log/carvet-backup.log 2>&1
+```
+
+The script runs `mysqldump --single-transaction --no-tablespaces carvet | gzip` into `/var/backups/carvet/carvet-<date>.sql.gz` and deletes dumps older than 14 days.
+
+5. Copy the dumps to the Proxmox backup storage, for example by adding `/var/backups/carvet` to the existing backup job, or with `rsync -a /var/backups/carvet/ <backup-host>:<backup-path>/`.
+6. Test a restore once, as an admin user, into a scratch database (the dump has no `CREATE DATABASE`):
+
+```bash
+mysql -u <admin-user> -p -e 'CREATE DATABASE carvet_restore_test;'
+gunzip -c carvet-<date>.sql.gz | mysql -u <admin-user> -p carvet_restore_test
+mysql -u <admin-user> -p -e 'DROP DATABASE carvet_restore_test;'
+```
 
 ## Monthly monitoring
 

@@ -97,6 +97,8 @@ To use the app instead, open Bruno, choose Open Collection, pick the `bruno/` fo
 
 Skip this unless you want to see request logging and the dashboard numbers. You need an existing MySQL server and a database called `carvet` on it (for example the one on the homelab). Do not install MySQL on your Mac for this. Replace the placeholders.
 
+Percent-encode the password in the URL, because `@ / : #` break it: `python3 -c "import urllib.parse; print(urllib.parse.quote(input(), safe=''))"`.
+
 Create the tables once. This needs an admin user. Set the URL only in this shell and never write it in a file:
 
 ```zsh
@@ -129,7 +131,7 @@ unset CARVET_ADMIN_HOST CARVET_DB_URL
 
 **`Address already in use` on port 8000.** Another program uses the port. Find it with `lsof -i :8000`, stop it, or start the API on another port: `uv run uvicorn app.main:app --reload --port 8001`. Then use that port in the browser. The Bruno `local` environment expects 8000.
 
-**Startup stops with `sha256 mismatch for <file>`.** The API refuses to start if a file in `models/` differs from the model card. Do not edit the card. Most often a Git setting changed the line endings of a CSV file. The simplest fix is a fresh clone. If the clone is old, update it first so you get `.gitattributes`, then restore only the model files:
+**Startup stops with `sha256 mismatch for <file>`.** The API refuses to start if a file in `models/` differs from the model card. Do not edit the card. Most often a Git setting changed the line endings of a CSV file. The simplest fix is a fresh clone. If the clone is old, update it first so you get `.gitattributes`. Run `git status` first and check that you made no changes of your own in `models/`, because the next commands discard them. Then restore only the model files:
 
 ```zsh
 git pull
@@ -137,7 +139,7 @@ rm -r models
 git checkout -- models
 ```
 
-If it still fails, make sure you have not changed anything in `models/` (`git status`).
+If it still fails, make a fresh clone.
 
 **`test_golden` fails with tiny differences.** The tests compare predictions with the notebook values to 1e-6. If a new computer or platform gives a tiny difference, do not change the tolerance. Report it with your CPU type, macOS version and the output of `uv pip list`.
 

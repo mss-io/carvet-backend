@@ -11,8 +11,9 @@ mkdir -p "$BACKUP_DIR"
 umask 077
 OUT="$BACKUP_DIR/carvet-$(date +%F).sql.gz"
 TMP="$OUT.tmp"
+trap 'rm -f "$TMP"' ERR
 
-mysqldump --single-transaction carvet | gzip > "$TMP"
+mysqldump --single-transaction --no-tablespaces carvet | gzip > "$TMP"
 mv "$TMP" "$OUT"
 
 find "$BACKUP_DIR" -maxdepth 1 -name 'carvet-*.sql.gz' -type f -mtime +"$KEEP_DAYS" -delete

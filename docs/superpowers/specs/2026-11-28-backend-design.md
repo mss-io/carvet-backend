@@ -194,7 +194,7 @@ On startup, in this order. Any failure raises, and the process exits non-zero:
 
 ### 6.5 Rollback and new versions
 
-- Rollback: set `CARVET_MODEL_VERSION=<previous>` in `.env`, then run `docker compose up -d`. Every version is in the image.
+- Rollback: set `CARVET_MODEL_VERSION=<previous>` in `.env`, then run `docker compose up -d`. Every version is in the image. Model-only rollback works only between versions with the same ML library pins; otherwise roll back the code (the startup version check refuses a mismatch).
 - New version (e.g. v2): the notebook produces the 4 files. Add them under `models/v2/`, update the ML library pins only if the card says so, open a PR, CI passes (golden test for v2), merge, deploy, then switch the env var. **The ML libraries only change together with a new model version.**
 
 ## 7. API
