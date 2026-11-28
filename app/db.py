@@ -175,6 +175,10 @@ class DbRecorder:
             return True
         if isinstance(exc, OperationalError):
             errno = exc.orig.args[0] if exc.orig is not None and exc.orig.args else None
+            if errno == 2013 and "timed out" in str(exc.orig).lower():
+                # Our read/write timeout fired: the server is slow (lock wait, busy I/O), not gone.
+                # A server that is really gone fails the next connect with 2003 and is marked down then.
+                return False
             return not isinstance(errno, int) or errno in CONNECTION_ERRNOS
         return False
 
@@ -276,12 +280,12 @@ class DbRecorder:
         except Exception as exc:
             self._fail("search_miss", exc)
 
-    def write_metrics(self, rows: list) -> bool:
-        """Insert the rows; True when they were written (an empty list counts as written)."""
+    def write_metrics(self, rows: list) -> list:
+        """Insert the rows and return the ones that were NOT written (empty list: all written)."""
         if not rows:
-            return True
+            return []
         if self._skip_while_down():
-            return False
+            return list(rows)
         try:
             values = [
                 {
@@ -299,23 +303,25 @@ class DbRecorder:
                 }
                 for r in rows
             ]
+            dropped = []
             try:
                 with self.engine.begin() as conn:
                     conn.execute(insert(request_metrics), values)
             except IntegrityError:
                 # One row already exists (the wall clock stepped back over a flushed minute): insert
                 # row by row so that duplicate is the only one dropped, not the whole batch.
-                for value in values:
+                for row, value in zip(rows, values):
                     try:
                         with self.engine.begin() as conn:
                             conn.execute(insert(request_metrics).values(**value))
                     except IntegrityError as exc:
                         self._fail("request_metrics", exc)
+                        dropped.append(row)
             self._mark_ok()
-            return True
+            return dropped
         except Exception as exc:
             self._fail("request_metrics", exc)
-            return False
+            return list(rows)
 
     def purge_older_than(self, days: int) -> int:
         if self._status == "down":

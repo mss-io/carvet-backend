@@ -93,6 +93,11 @@ def _input_mix(conn, since: datetime, index: SearchIndex, card: ModelCard) -> di
                 if abs(s["logged_share"] - s["training_share"]) > DRIFT_POINTS:
                     flags.append(f"{field}:{value}")
     mix["drift_flags"] = flags
+    if not sum(logged_years.values()):
+        # Nothing logged in the period: show "No requests yet" rather than an alphabetical top 10 at 0%.
+        for field in (*MIX_FIELDS, "model_year"):
+            mix[field] = {}
+        return mix
     # Top makes for display, plus every flagged make, so a warning always has a row to point at.
     top = sorted(mix["make"].items(), key=lambda kv: (-kv[1]["logged_share"], kv[0]))[:TOP_MAKES]
     flagged = {f.split(":", 1)[1] for f in flags if f.startswith("make:")}

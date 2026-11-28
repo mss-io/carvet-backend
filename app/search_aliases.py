@@ -18,6 +18,25 @@ ALIASES: dict[str, str] = {
 }
 
 
+def _compact(text: str) -> str:
+    return "".join(ch for ch in text if ch.isalnum())
+
+
 def apply_aliases(normalized: str) -> str:
-    """Replace whole whitespace-separated tokens that have an alias."""
-    return " ".join(ALIASES.get(token, token) for token in normalized.split())
+    """Replace whole whitespace-separated tokens that have an alias.
+
+    When the query already spells the expansion out over this token and the next one ("mercedes
+    benz", "alfa romeo"), both tokens become the expansion once, so the make is not doubled.
+    """
+    tokens = normalized.split()
+    out, i = [], 0
+    while i < len(tokens):
+        token = tokens[i]
+        alias = ALIASES.get(token)
+        if alias and i + 1 < len(tokens) and _compact(token + tokens[i + 1]) == _compact(alias):
+            out.append(alias)
+            i += 2
+            continue
+        out.append(alias or token)
+        i += 1
+    return " ".join(out)

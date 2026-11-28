@@ -302,3 +302,15 @@ def test_filtered_search_without_hits_is_not_a_miss(client, capture_recorder, pa
     # The name may be fine; the filter removed the hits, so it is no alias candidate.
     assert client.get("/search", params=params).json()["results"] == []
     assert client.app.state.recorder.misses == []
+
+
+@pytest.mark.parametrize("q,expected", [
+    ("mercedes benz c300", "mercedesbenz c300"),
+    ("alfa romeo giulia", "alfa romeo giulia"),
+    ("alfa giulia", "alfa romeo giulia"),
+    ("benz c300", "mercedesbenz c300"),
+    ("land rover defender", "land rover defender"),
+])
+def test_spelled_out_makes_are_not_doubled(q, expected):
+    from app.search import prepare_query
+    assert prepare_query(q) == expected

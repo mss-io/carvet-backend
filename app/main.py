@@ -113,14 +113,17 @@ class MetricsMiddleware:
                         self._record(scope, status, (time.perf_counter() - start) * 1000)
                 return
 
+        answered_at: datetime | None = None
+
         async def send_wrapper(message: Message) -> None:
-            nonlocal status, end
+            nonlocal status, end, answered_at
             if message["type"] == "http.response.start":
                 status = message["status"]
             await send(message)
             if message["type"] == "http.response.body" and not message.get("more_body", False):
                 # Background tasks run after this point; they must not count as request latency.
                 end = time.perf_counter()
+                answered_at = datetime.now(UTC)
 
         try:
             await self.app(scope, receive, send_wrapper)
@@ -134,17 +137,21 @@ class MetricsMiddleware:
         finally:
             if status is not None:
                 stop = end if end is not None else time.perf_counter()
-                self._record(scope, status, (stop - start) * 1000)
+                self._record(scope, status, (stop - start) * 1000, answered_at or datetime.now(UTC))
 
     @staticmethod
-    def _record(scope: Scope, status: int, latency_ms: float) -> None:
+    def _record(scope: Scope, status: int, latency_ms: float, answered_at: datetime | None = None) -> None:
         try:
             route_obj = scope.get("route")
-            first = getattr(route_obj, "path", "").strip("/").split("/")[0]
+            # No route when a middleware answered before routing (for example 413 for a large body):
+            # fall back to the path, so the request still counts under /predict and friends.
+            path = getattr(route_obj, "path", None) or scope.get("path", "")
+            first = path.strip("/").split("/")[0].lower()
             route = first if first in KNOWN_ROUTES else "other"
             codes = list(scope.get("state", {}).get("error_codes", []))
             app = scope["app"]
-            app.state.metrics.observe(route, status, latency_ms, codes)
+            # Count the request in the minute it was answered, not when its background task ended.
+            app.state.metrics.observe(route, status, latency_ms, codes, now=answered_at)
             headers = {k: v for k, v in scope["headers"] if k == b"cf-ray"}
             request_id = headers.get(b"cf-ray", b"").decode("latin-1")[:64] or uuid.uuid4().hex
             bundle = getattr(app.state, "bundle", None)

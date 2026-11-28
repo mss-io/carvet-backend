@@ -105,7 +105,12 @@ class Metrics:
                     "p95_ms": p95,
                     "error_codes": dict(b.error_codes),
                 }
-            return {"since": self._since.isoformat(), "routes": routes}
+            return {
+                "since": self._since.isoformat(),
+                "latency_note": f"p50_ms and p95_ms cover the last {MAX_SAMPLES} requests per route; "
+                "counts cover everything since the process started.",
+                "routes": routes,
+            }
 
     def drain_completed_minutes(self, now: datetime) -> list[MetricsRow]:
         """Rows for every minute strictly before now's minute; each is returned once, then removed."""
@@ -149,14 +154,18 @@ async def flush_once(app: FastAPI, now: datetime) -> None:
         recorder = app.state.recorder
         failures = getattr(recorder, "failures", 0)
         delta = failures - getattr(app.state, "metrics_failures_seen", 0)
+        target = None
         if delta > 0:
             first_minute = rows[0].minute
             same = [r for r in rows if r.minute == first_minute]
             target = next((r for r in same if r.route == "health"), same[0])
             target.db_write_failures = delta
-        written = await run_in_threadpool(recorder.write_metrics, rows)
-        if written is not False:
-            app.state.metrics_failures_seen = failures
+        result = await run_in_threadpool(recorder.write_metrics, rows)
+        # write_metrics returns the rows it could not write. Older or fake recorders may return
+        # None or a bool: None/True mean "all written", False means "nothing written".
+        dropped = list(rows) if result is False else ([] if result in (None, True) else result)
+        if target is None or not any(r is target for r in dropped):
+            app.state.metrics_failures_seen = failures  # the delta reached the database
     except Exception:
         logger.exception("metrics flush failed")
 
@@ -167,7 +176,9 @@ async def flush_loop(app: FastAPI) -> None:
     last_purge = None
     while True:
         try:
-            if last_purge is None or time.monotonic() - last_purge >= PURGE_INTERVAL_S:
+            due = last_purge is None or time.monotonic() - last_purge >= PURGE_INTERVAL_S
+            # While the DB is down the purge would be skipped: try again on the next tick, not in a day.
+            if due and getattr(recorder, "status", "ok") != "down":
                 last_purge = time.monotonic()
                 await run_in_threadpool(recorder.purge_older_than, RETENTION_DAYS)
         except Exception:

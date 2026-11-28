@@ -453,9 +453,9 @@ def test_retry_thread_clears_itself_so_a_new_outage_starts_a_new_one():
 
 def test_write_metrics_reports_success(sqlite_recorder):
     row = MetricsRow(datetime(2026, 11, 28, 10, 5, tzinfo=UTC), "predict", 1, 1, 0, 0)
-    assert sqlite_recorder.write_metrics([row]) is True
+    assert sqlite_recorder.write_metrics([row]) == []  # nothing dropped
     sqlite_recorder._mark_down()
-    assert sqlite_recorder.write_metrics([row]) is False
+    assert sqlite_recorder.write_metrics([row]) == [row]  # skipped while down: all dropped
 
 
 def test_migration_splitter_respects_quotes():
@@ -494,7 +494,7 @@ def test_duplicate_metrics_row_does_not_sink_the_batch(sqlite_recorder):
     # The clock stepped back: (10:05, predict) comes again in a batch with other rows.
     ok = sqlite_recorder.write_metrics([MetricsRow(minute, "predict", 2, 2, 0, 0),
                                         MetricsRow(minute, "search", 3, 3, 0, 0)])
-    assert ok is True and sqlite_recorder.failures == 1
+    assert len(ok) == 1 and ok[0].route == "predict" and sqlite_recorder.failures == 1
     with sqlite_recorder.engine.connect() as conn:
         rows = {(r.route, r.count) for r in conn.execute(select(request_metrics))}
     assert rows == {("predict", 1), ("search", 3)}
@@ -511,3 +511,42 @@ def test_failed_migration_says_what_was_already_applied(tmp_path):
         apply_migrations(engine, tmp_path)
     msg = str(e.value)
     assert "001_a" in msg and "statement 3 of 3" in msg and "1-2" in msg and "already applied" in msg
+
+
+def test_read_timeout_is_a_failed_write_not_an_outage(sqlite_recorder):
+    import pymysql
+    err = OperationalError("INSERT", {}, pymysql.err.OperationalError(
+        2013, "Lost connection to MySQL server during query (timed out)"))
+    sqlite_recorder.engine.begin = lambda: (_ for _ in ()).throw(err)
+    sqlite_recorder.record_prediction(sample_record())
+    assert sqlite_recorder.failures == 1 and sqlite_recorder.status == "ok"
+
+
+def test_lost_connection_without_timeout_is_still_an_outage():
+    import pymysql
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    rec = DbRecorder(engine, retry_interval_s=3600)
+    try:
+        err = OperationalError("INSERT", {}, pymysql.err.OperationalError(2013, "Lost connection to MySQL server during query"))
+        engine.begin = lambda: (_ for _ in ()).throw(err)
+        rec.record_prediction(sample_record())
+        assert rec.status == "down"
+    finally:
+        rec.close()
+
+
+def test_write_metrics_reports_the_dropped_duplicate(sqlite_recorder):
+    minute = datetime(2026, 11, 28, 10, 5, tzinfo=UTC)
+    sqlite_recorder.write_metrics([MetricsRow(minute, "health", 1, 1, 0, 0)])
+    dup = MetricsRow(minute, "health", 1, 1, 0, 0)
+    other = MetricsRow(minute, "predict", 1, 1, 0, 0)
+    assert sqlite_recorder.write_metrics([dup, other]) == [dup]
+
+
+def test_migration_sql_with_colons_in_literals(tmp_path):
+    (tmp_path / "001_a.sql").write_text(
+        "CREATE TABLE schema_migrations (version VARCHAR(64) PRIMARY KEY, applied_at DATETIME NOT NULL);\n"
+        "CREATE TABLE a (c VARCHAR(8) DEFAULT ':na');\n"
+    )
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    assert apply_migrations(engine, tmp_path) == ["001_a"]

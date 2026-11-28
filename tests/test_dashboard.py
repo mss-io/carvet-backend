@@ -376,3 +376,10 @@ def test_flagged_makes_are_always_shown(seeded, sqlite_recorder, client):
     flagged = [f.split(":", 1)[1] for f in mix["drift_flags"] if f.startswith("make:")]
     assert flagged, "the fake training makes should drift against TOP0..TOP11"
     assert all(m in mix["make"] for m in flagged)
+
+
+def test_no_logged_predictions_shows_no_mix(seeded, sqlite_recorder):
+    with sqlite_recorder.engine.begin() as conn:
+        conn.execute(prediction_log.delete())
+    mix = seeded(1)["input_mix"]
+    assert all(mix[f] == {} for f in ("fuel_type", "make", "vehicle_class", "model_year"))

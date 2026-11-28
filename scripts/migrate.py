@@ -98,7 +98,8 @@ def apply_migrations(engine: Engine, migrations_dir: Path) -> list[str]:
             statements = _statements(path.read_text())
             for n, stmt in enumerate(statements, start=1):
                 try:
-                    conn.execute(text(stmt))
+                    # Raw SQL: text() would read ":name" inside a string literal as a bind parameter.
+                    conn.exec_driver_sql(stmt)
                 except Exception as exc:
                     conn.rollback()
                     done_part = (

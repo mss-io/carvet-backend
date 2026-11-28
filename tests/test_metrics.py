@@ -56,9 +56,9 @@ def test_unmatched_oversized_and_unhandled_are_counted(admin_client, valid):
     admin_client.get("/nope")
     admin_client.post("/predict", content=b"x" * 5000, headers={"content-type": "application/json"})
     routes = admin_client.get("/internal/stats").json()["routes"]
-    assert routes["other"]["status_4xx"] == 2  # the 413 never reached the router
-    assert routes["other"]["error_codes"] == {"not_found": 1, "too_large": 1}
-    assert routes["other"]["count"] == 2
+    assert routes["other"] == {**routes["other"], "count": 1, "status_4xx": 1, "error_codes": {"not_found": 1}}
+    # The 413 never reached the router; it still counts under the route its path names.
+    assert routes["predict"]["status_4xx"] == 1 and routes["predict"]["error_codes"] == {"too_large": 1}
 
 
 def test_unhandled_exception_counted_as_500(fake_models_dir):
@@ -271,8 +271,9 @@ async def test_failure_count_waits_for_a_successful_write(client):
 
         def write_metrics(self, rows):
             if not self.ok:
-                return False  # skipped while the DB is down: these rows are lost
-            return super().write_metrics(rows) or True
+                return list(rows)  # skipped while the DB is down: these rows are lost
+            super().write_metrics(rows)
+            return []
 
     app = client.app
     rec = Flaky()
@@ -306,3 +307,69 @@ def test_minute_seen_again_after_it_was_drained_goes_to_the_next_minute():
     m.observe("predict", 200, 1.0, [], now=datetime(2026, 1, 1, 10, 0, 50, tzinfo=UTC))  # clock went back
     rows = m.drain_completed_minutes(datetime(2026, 1, 1, 10, 2, tzinfo=UTC))
     assert [(r.minute.minute, r.count) for r in rows] == [(1, 1)]
+
+
+def test_stats_say_percentiles_cover_recent_requests(admin_client):
+    admin_client.get("/health")
+    s = admin_client.get("/internal/stats").json()
+    assert "10000" in s["latency_note"].replace(",", "")
+
+
+def test_too_large_body_counts_under_its_route(admin_client):
+    r = admin_client.post("/predict", content=b'{"x":"' + b"a" * 3000 + b'"}', headers={"content-type": "application/json"})
+    assert r.status_code == 413
+    routes = admin_client.get("/internal/stats").json()["routes"]
+    assert routes["predict"]["status_4xx"] == 1 and routes["predict"]["error_codes"] == {"too_large": 1}
+
+
+def test_request_counts_in_the_minute_it_was_answered(fake_models_dir, monkeypatch):
+    import time as time_mod
+
+    from fastapi import BackgroundTasks
+
+    stamps = []
+    real = Metrics.observe
+
+    def spy(self, route, status, latency_ms, codes, now=None):
+        stamps.append((route, now))
+        return real(self, route, status, latency_ms, codes, now=now)
+
+    monkeypatch.setattr(Metrics, "observe", spy)
+    app = create_app(Settings(models_dir=fake_models_dir, db_url="", admin_host=ADMIN))
+
+    @app.get("/slowbg")
+    def slowbg(background_tasks: BackgroundTasks):
+        background_tasks.add_task(time_mod.sleep, 0.3)  # stands in for a slow DB write
+        return {}
+
+    with TestClient(app, headers={"host": ADMIN}) as c:
+        before = datetime.now(UTC)
+        c.get("/slowbg")
+    stamp = [n for r, n in stamps if r == "other"][-1]
+    assert stamp is not None and (stamp - before).total_seconds() < 0.25  # answered, not after the task
+
+
+@pytest.mark.anyio
+async def test_purge_is_retried_while_the_db_is_down(client, monkeypatch):
+    import asyncio
+    import app.metrics as metrics_mod
+
+    class DownThenUp(FakeRecorder):
+        def __init__(self):
+            super().__init__()
+            self.down = True
+
+        @property
+        def status(self):
+            return "down" if self.down else "ok"
+
+    rec = DownThenUp()
+    client.app.state.recorder = rec
+    monkeypatch.setattr(metrics_mod, "FLUSH_INTERVAL_S", 0.01)
+    task = asyncio.create_task(metrics_mod.flush_loop(client.app))
+    await asyncio.sleep(0.05)
+    assert rec.purges == []  # not attempted against a DB that is down
+    rec.down = False
+    await asyncio.sleep(0.05)
+    task.cancel()
+    assert rec.purges == [365]  # ran as soon as the DB was back, not a day later
