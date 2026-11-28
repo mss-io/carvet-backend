@@ -1,4 +1,8 @@
--- Monthly monitoring report (backend-design section 10). Plain MySQL; run with the mysql client.
+-- Raw-data companion for the ARTI409 write-up, plain MySQL (run with the mysql client).
+-- This is NOT the protocol tool. Accuracy needs the official fuel values, which live only in the
+-- vehicles CSV, and drift needs the training shares, which live only in the model card. The
+-- dashboard (/internal/dashboard) is where those comparisons happen; use this file for the raw
+-- numbers and as a backup.
 -- Change the window by editing @days (30 for the monthly protocol).
 SET @days = 30;
 SET @since = UTC_TIMESTAMP() - INTERVAL @days DAY;
@@ -47,7 +51,7 @@ ORDER BY n DESC, normalized_query
 LIMIT 20;
 
 -- ---------------------------------------------------------------------------
--- Traffic summary: per route, with status classes and the worst per-minute p95.
+-- Traffic summary: per route, with status classes and the worst-minute p95.
 -- ---------------------------------------------------------------------------
 SELECT route,
        SUM(count) AS requests,
@@ -55,7 +59,7 @@ SELECT route,
        SUM(status_4xx) AS err_4xx,
        SUM(status_5xx) AS err_5xx,
        SUM(p50_ms * count) / NULLIF(SUM(CASE WHEN p50_ms IS NULL THEN 0 ELSE count END), 0) AS avg_p50_ms,
-       MAX(p95_ms) AS max_p95_ms,
+       MAX(p95_ms) AS worst_minute_p95_ms,
        SUM(db_write_failures) AS db_write_failures
 FROM request_metrics
 WHERE minute >= @since

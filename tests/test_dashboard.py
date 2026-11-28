@@ -144,3 +144,57 @@ def test_dashboard_db_unavailable(fake_models_dir, caplog):
 
 def test_dashboard_hidden(client):
     assert client.get("/internal/dashboard").status_code == 404
+
+
+def test_per_route_buckets():
+    from app.dashboard import bucket_traffic, route_series
+
+    t0 = datetime(2026, 1, 1, 10, 0)
+    def row(minute, route, count, e4=0, p50=2.0, p95=5.0):
+        return {"minute": minute, "route": route, "count": count, "status_2xx": count - e4,
+                "status_4xx": e4, "status_5xx": 0, "p50_ms": p50, "p95_ms": p95}
+    rows = [
+        row(t0, "predict", 3), row(t0, "search", 4, e4=1),
+        row(t0 + timedelta(minutes=1), "predict", 5, p95=9.0), row(t0 + timedelta(minutes=1), "search", 2),
+    ]
+    b = bucket_traffic(rows, 1)
+    got = {(x["bucket"], x["route"]): (x["count"], x["err_4xx"]) for x in b}
+    assert got == {("2026-01-01 10:00", "predict"): (3, 0), ("2026-01-01 10:00", "search"): (4, 1),
+                   ("2026-01-01 10:01", "predict"): (5, 0), ("2026-01-01 10:01", "search"): (2, 0)}
+    hourly = {(x["route"]): x for x in bucket_traffic(rows, 7)}
+    assert hourly["predict"]["count"] == 8 and hourly["predict"]["p95_ms"] == 9.0
+    s = route_series(b)
+    assert s["labels"] == ["2026-01-01 10:00", "2026-01-01 10:01"]
+    assert s["routes"]["predict"]["count"] == [3, 5] and s["routes"]["search"]["errors"] == [1, 0]
+
+
+def test_top_makes_capped_but_drift_uses_all(seeded, sqlite_recorder, client):
+    index, card = client.app.state.search, client.app.state.bundle.card
+    with sqlite_recorder.engine.begin() as conn:
+        conn.execute(prediction_log.delete())
+        conn.execute(insert(prediction_log), [
+            _pred(index, make=f"MAKE{i:02d}") for i in range(12)
+        ])
+    mix = seeded(1)["input_mix"]
+    assert len(mix["make"]) == 10
+    assert len(mix["fuel_type"]) >= 1 and "2020-2024" in mix["model_year"]
+    # every make is ~8% logged vs 0% training: not drifting; make one huge and one rare drifting
+    with sqlite_recorder.engine.begin() as conn:
+        conn.execute(prediction_log.delete())
+        conn.execute(insert(prediction_log), [_pred(index, make=f"TOP{i}") for i in range(10)] * 5
+                     + [_pred(index, make="Toyota")] * 40)
+    mix = seeded(1)["input_mix"]
+    assert len(mix["make"]) == 10
+    assert "make:Toyota" in mix["drift_flags"]
+
+
+@pytest.mark.parametrize("target", ["bucket_traffic", "route_totals", "route_series"])
+def test_dashboard_helper_failure_is_not_500(admin_client_db, monkeypatch, target):
+    import app.routes.internal as internal
+
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(internal, target, boom)
+    r = admin_client_db.get("/internal/dashboard")
+    assert r.status_code == 200 and "Database unavailable" in r.text

@@ -6,7 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException
 
-from app.dashboard import bucket_traffic, fetch_dashboard, route_totals
+from app.dashboard import bucket_traffic, fetch_dashboard, route_series, route_totals
 
 logger = logging.getLogger("carvet.dashboard")
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent.parent / "templates")
@@ -49,20 +49,19 @@ def dashboard(request: Request, days: int = 1):
     else:
         try:
             data = fetch_dashboard(engine, days, state.search, state.bundle.card)
-        except Exception:
-            logger.exception("dashboard query failed")
-            ctx["status"] = "unavailable"
-        else:
             buckets = bucket_traffic(data["traffic"], days)
             ctx.update(
                 data=data,
                 buckets=buckets,
                 routes=route_totals(data["traffic"]),
                 chart_data={
-                    "buckets": buckets,
+                    "series": route_series(buckets),
                     "errors": data["errors"],
                     "mix": data["input_mix"],
                     "mix_fields": MIX_FIELDS,
                 },
             )
+        except Exception:
+            logger.exception("dashboard query failed")
+            ctx = {"days": days, "status": "unavailable", "mix_fields": MIX_FIELDS}
     return templates.TemplateResponse(request, "dashboard.html", ctx)

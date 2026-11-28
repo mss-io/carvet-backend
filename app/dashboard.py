@@ -13,6 +13,7 @@ TOP_N = 20
 DRIFT_POINTS = 0.10
 BAND_YEARS = 5
 MIX_FIELDS = ("fuel_type", "make", "vehicle_class")
+TOP_MAKES = 10
 
 
 def _band(year: int) -> str:
@@ -88,6 +89,9 @@ def _input_mix(conn, since: datetime, index: SearchIndex, card: ModelCard) -> di
                 if abs(s["logged_share"] - s["training_share"]) > DRIFT_POINTS:
                     flags.append(f"{field}:{value}")
     mix["drift_flags"] = flags
+    # Top makes only for display; drift flags above were computed over every make.
+    top = sorted(mix["make"].items(), key=lambda kv: (-kv[1]["logged_share"], kv[0]))[:TOP_MAKES]
+    mix["make"] = dict(sorted(top))
     return mix
 
 
@@ -125,18 +129,23 @@ def fetch_dashboard(engine: Engine, days: int, index: SearchIndex, card: ModelCa
 
 
 def bucket_traffic(rows: list[dict], days: int) -> list[dict]:
-    """Roll per-minute rows up for display: minutes for 1 d, hours for 7 d, days for 30 d."""
+    """Roll per-minute rows up per route: minutes for 1 d, hours for 7 d, days for 30 d.
+
+    p50 is the request-weighted mean of the minute p50s; p95 is the worst minute's p95.
+    """
     unit = {1: "minute", 7: "hour"}.get(days, "day")
-    out: dict[str, dict] = {}
+    out: dict[tuple[str, str], dict] = {}
     for r in rows:
         m = r["minute"]
         if unit == "hour":
             m = m.replace(minute=0)
         elif unit == "day":
             m = m.replace(hour=0, minute=0)
+        label = m.strftime("%Y-%m-%d %H:%M")
         b = out.setdefault(
-            m.strftime("%Y-%m-%d %H:%M"),
-            {"bucket": m.strftime("%Y-%m-%d %H:%M"), "count": 0, "ok": 0, "err_4xx": 0, "err_5xx": 0, "_p50w": 0.0, "p95_ms": None},
+            (label, r["route"]),
+            {"bucket": label, "route": r["route"], "count": 0, "ok": 0, "err_4xx": 0, "err_5xx": 0,
+             "_p50w": 0.0, "_p50n": 0, "p95_ms": None},
         )
         b["count"] += r["count"]
         b["ok"] += r["status_2xx"]
@@ -144,14 +153,33 @@ def bucket_traffic(rows: list[dict], days: int) -> list[dict]:
         b["err_5xx"] += r["status_5xx"]
         if r["p50_ms"] is not None:
             b["_p50w"] += r["p50_ms"] * r["count"]
+            b["_p50n"] += r["count"]
         if r["p95_ms"] is not None:
             b["p95_ms"] = max(b["p95_ms"] or 0.0, r["p95_ms"])
     result = []
-    for b in out.values():
-        w = b.pop("_p50w")
-        b["p50_ms"] = round(w / b["count"], 2) if b["count"] and w else None
+    for key in sorted(out):
+        b = out[key]
+        w, n = b.pop("_p50w"), b.pop("_p50n")
+        b["p50_ms"] = round(w / n, 2) if n else None
         result.append(b)
     return result
+
+
+def route_series(buckets: list[dict]) -> dict:
+    """Chart shape: shared bucket labels plus, per route, one value list aligned to the labels."""
+    labels = sorted({b["bucket"] for b in buckets})
+    pos = {label: i for i, label in enumerate(labels)}
+    routes: dict[str, dict[str, list]] = {}
+    for b in buckets:
+        s = routes.setdefault(
+            b["route"], {k: [None] * len(labels) for k in ("count", "errors", "p50_ms", "p95_ms")}
+        )
+        i = pos[b["bucket"]]
+        s["count"][i] = b["count"]
+        s["errors"][i] = b["err_4xx"] + b["err_5xx"]
+        s["p50_ms"][i] = b["p50_ms"]
+        s["p95_ms"][i] = b["p95_ms"]
+    return {"labels": labels, "routes": dict(sorted(routes.items()))}
 
 
 def route_totals(rows: list[dict]) -> list[dict]:

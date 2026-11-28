@@ -28,13 +28,15 @@
   <p>Database unavailable. Check the logs and try again.</p>
 {% else %}
 
-<h2>1. Requests and errors</h2>
+<h2>1. Requests and errors per route</h2>
 <div class="chart"><canvas id="chart-traffic"></canvas></div>
+<div class="chart"><canvas id="chart-errors-time"></canvas></div>
+<div class="chart"><canvas id="chart-latency"></canvas></div>
 <table>
-  <tr><th>Bucket (UTC)</th><th>Requests</th><th>2xx</th><th>4xx</th><th>5xx</th><th>p50 ms</th><th>p95 ms</th></tr>
+  <tr><th>Bucket (UTC)</th><th>Route</th><th>Requests</th><th>2xx</th><th>4xx</th><th>5xx</th><th>p50 ms</th><th>Worst-minute p95 ms</th></tr>
   {% for b in buckets %}
-  <tr><td>{{ b.bucket }}</td><td>{{ b.count }}</td><td>{{ b.ok }}</td><td>{{ b.err_4xx }}</td><td>{{ b.err_5xx }}</td><td>{{ b.p50_ms if b.p50_ms is not none else "-" }}</td><td>{{ b.p95_ms if b.p95_ms is not none else "-" }}</td></tr>
-  {% else %}<tr><td colspan="7">No traffic recorded.</td></tr>{% endfor %}
+  <tr><td>{{ b.bucket }}</td><td>{{ b.route }}</td><td>{{ b.count }}</td><td>{{ b.ok }}</td><td>{{ b.err_4xx }}</td><td>{{ b.err_5xx }}</td><td>{{ b.p50_ms if b.p50_ms is not none else "-" }}</td><td>{{ b.p95_ms if b.p95_ms is not none else "-" }}</td></tr>
+  {% else %}<tr><td colspan="8">No traffic recorded.</td></tr>{% endfor %}
 </table>
 <table>
   <tr><th>Route</th><th>Requests</th><th>4xx</th><th>5xx</th></tr>
@@ -86,18 +88,14 @@
 <script>
 const D = {{ chart_data | tojson }};
 if (window.Chart) {
-  new Chart(document.getElementById("chart-traffic"), {
-    data: {
-      labels: D.buckets.map(b => b.bucket),
-      datasets: [
-        {type: "bar", label: "Requests", data: D.buckets.map(b => b.count), yAxisID: "y"},
-        {type: "bar", label: "Errors", data: D.buckets.map(b => b.err_4xx + b.err_5xx), yAxisID: "y"},
-        {type: "line", label: "p50 ms", data: D.buckets.map(b => b.p50_ms), yAxisID: "y1"},
-        {type: "line", label: "p95 ms", data: D.buckets.map(b => b.p95_ms), yAxisID: "y1"}
-      ]
-    },
-    options: {maintainAspectRatio: false, scales: {y1: {position: "right", grid: {drawOnChartArea: false}}}}
+  const S = D.series;
+  const lines = (metric, suffix) => Object.entries(S.routes).map(([route, v]) => ({label: route + suffix, data: v[metric], spanGaps: true}));
+  const line = (id, datasets) => new Chart(document.getElementById(id), {
+    type: "line", data: {labels: S.labels, datasets}, options: {maintainAspectRatio: false}
   });
+  line("chart-traffic", lines("count", " requests"));
+  line("chart-errors-time", lines("errors", " errors"));
+  line("chart-latency", [...lines("p50_ms", " p50"), ...lines("p95_ms", " worst-minute p95")]);
   new Chart(document.getElementById("chart-errors"), {
     type: "bar",
     data: {labels: D.errors.map(e => e.code), datasets: [{label: "Count", data: D.errors.map(e => e.count)}]},
