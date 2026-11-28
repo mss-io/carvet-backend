@@ -31,4 +31,4 @@ dumps/
 .idea/
 .DS_Store
 
-# Note: models/ is intentionally tracked (see docs/backend-design.md, section 6.1)
+# Note: models/ is intentionally tracked (see docs/superpowers/specs/2026-11-28-backend-design.md, section 6.1)
