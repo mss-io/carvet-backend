@@ -2,8 +2,11 @@ import shutil
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
 
 from app.config import Settings
+from app.db import DbRecorder, metadata
 from app.main import create_app
 from app.recording import NullRecorder
 from tests.fake_models import build_fake_models
@@ -61,3 +64,12 @@ def capture_recorder(client):
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.fixture
+def sqlite_recorder():
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    metadata.create_all(engine)
+    rec = DbRecorder(engine)
+    yield rec
+    rec.close()

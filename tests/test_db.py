@@ -38,15 +38,6 @@ def sample_record(created_at=None) -> PredictionRecord:
     )
 
 
-@pytest.fixture
-def sqlite_recorder():
-    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    metadata.create_all(engine)
-    rec = DbRecorder(engine)
-    yield rec
-    rec.close()
-
-
 def test_record_prediction(sqlite_recorder):
     rec = sample_record()
     sqlite_recorder.record_prediction(rec)

@@ -1,5 +1,17 @@
+import logging
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException
+
+from app.dashboard import bucket_traffic, fetch_dashboard, route_totals
+
+logger = logging.getLogger("carvet.dashboard")
+templates = Jinja2Templates(directory=Path(__file__).resolve().parent.parent / "templates")
+RANGES = (1, 7, 30)
+MIX_FIELDS = ["fuel_type", "make", "vehicle_class", "model_year"]
 
 
 def is_admin_host(admin_host: str, host_header: str) -> bool:
@@ -21,3 +33,36 @@ router = APIRouter(prefix="/internal", include_in_schema=False, dependencies=[De
 @router.get("/stats")
 def stats(request: Request) -> dict:
     return request.app.state.metrics.snapshot()
+
+
+@router.get("/dashboard")
+def dashboard(request: Request, days: int = 1):
+    if days not in RANGES:
+        raise RequestValidationError(
+            [{"type": "literal_error", "loc": ("query", "days"), "msg": "days must be 1, 7 or 30", "input": days}]
+        )
+    state = request.app.state
+    ctx: dict = {"days": days, "status": "ok", "mix_fields": MIX_FIELDS}
+    engine = getattr(state.recorder, "engine", None)
+    if engine is None:
+        ctx["status"] = "disabled"
+    else:
+        try:
+            data = fetch_dashboard(engine, days, state.search, state.bundle.card)
+        except Exception:
+            logger.exception("dashboard query failed")
+            ctx["status"] = "unavailable"
+        else:
+            buckets = bucket_traffic(data["traffic"], days)
+            ctx.update(
+                data=data,
+                buckets=buckets,
+                routes=route_totals(data["traffic"]),
+                chart_data={
+                    "buckets": buckets,
+                    "errors": data["errors"],
+                    "mix": data["input_mix"],
+                    "mix_fields": MIX_FIELDS,
+                },
+            )
+    return templates.TemplateResponse(request, "dashboard.html", ctx)

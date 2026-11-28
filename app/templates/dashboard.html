@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carvet monitoring</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 1.5rem; max-width: 70rem; }
+  table { border-collapse: collapse; margin: .5rem 0 1.5rem; }
+  th, td { border: 1px solid #bbb; padding: .2rem .6rem; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .chart { max-width: 60rem; height: 18rem; }
+  .flag { color: #b00020; font-weight: bold; }
+  nav a { margin-right: 1rem; }
+</style>
+</head>
+<body>
+<h1>Carvet monitoring</h1>
+<nav>
+  {% for d, label in [(1, "24 h"), (7, "7 d"), (30, "30 d")] %}
+    <a href="?days={{ d }}"{% if d == days %} aria-current="page"{% endif %}>{% if d == days %}<strong>{{ label }}</strong>{% else %}{{ label }}{% endif %}</a>
+  {% endfor %}
+</nav>
+
+{% if status == "disabled" %}
+  <p>Database not configured. Set CARVET_DB_URL to enable monitoring.</p>
+{% elif status == "unavailable" %}
+  <p>Database unavailable. Check the logs and try again.</p>
+{% else %}
+
+<h2>1. Requests and errors</h2>
+<div class="chart"><canvas id="chart-traffic"></canvas></div>
+<table>
+  <tr><th>Bucket (UTC)</th><th>Requests</th><th>2xx</th><th>4xx</th><th>5xx</th><th>p50 ms</th><th>p95 ms</th></tr>
+  {% for b in buckets %}
+  <tr><td>{{ b.bucket }}</td><td>{{ b.count }}</td><td>{{ b.ok }}</td><td>{{ b.err_4xx }}</td><td>{{ b.err_5xx }}</td><td>{{ b.p50_ms if b.p50_ms is not none else "-" }}</td><td>{{ b.p95_ms if b.p95_ms is not none else "-" }}</td></tr>
+  {% else %}<tr><td colspan="7">No traffic recorded.</td></tr>{% endfor %}
+</table>
+<table>
+  <tr><th>Route</th><th>Requests</th><th>4xx</th><th>5xx</th></tr>
+  {% for t in routes %}
+  <tr><td>{{ t.route }}</td><td>{{ t.count }}</td><td>{{ t.err_4xx }}</td><td>{{ t.err_5xx }}</td></tr>
+  {% else %}<tr><td colspan="4">No traffic recorded.</td></tr>{% endfor %}
+</table>
+
+<h2>2. Top error codes</h2>
+<div class="chart"><canvas id="chart-errors"></canvas></div>
+<table>
+  <tr><th>Code</th><th>Count</th></tr>
+  {% for e in data.errors %}<tr><td>{{ e.code }}</td><td>{{ e.count }}</td></tr>
+  {% else %}<tr><td colspan="2">None.</td></tr>{% endfor %}
+</table>
+
+<h2>3. Top search misses</h2>
+<table>
+  <tr><th>Normalized query</th><th>Count</th></tr>
+  {% for m in data.search_misses %}<tr><td>{{ m.query }}</td><td>{{ m.count }}</td></tr>
+  {% else %}<tr><td colspan="2">None.</td></tr>{% endfor %}
+</table>
+
+<h2>4. Input mix vs training</h2>
+<p>Drift flags (more than 10 points apart):
+  {% for f in data.input_mix.drift_flags %}<span class="flag">{{ f }}</span> {% else %}none{% endfor %}</p>
+{% for field in mix_fields %}
+<h3>{{ field }}</h3>
+<div class="chart"><canvas id="chart-mix-{{ field }}"></canvas></div>
+<table>
+  <tr><th>Value</th><th>Logged share</th><th>Training share</th></tr>
+  {% for value, s in data.input_mix[field].items() %}
+  <tr><td>{{ value }}</td><td>{{ "%.1f"|format(s.logged_share * 100) }}%</td><td>{{ "%.1f"|format(s.training_share * 100) }}%</td></tr>
+  {% endfor %}
+</table>
+{% endfor %}
+<p>The model_year training share uses the vehicles CSV as a proxy.</p>
+
+<h2>5. Accuracy</h2>
+<table>
+  <tr><th>Rows with vehicle_id</th><th>MAE</th><th>RMSE</th><th>Threshold MAE</th><th>Threshold RMSE</th></tr>
+  <tr><td>{{ data.accuracy.n }}</td>
+    <td>{{ "%.3f"|format(data.accuracy.mae) if data.accuracy.mae is not none else "-" }}</td>
+    <td>{{ "%.3f"|format(data.accuracy.rmse) if data.accuracy.rmse is not none else "-" }}</td>
+    <td>{{ data.accuracy.threshold_mae }}</td><td>{{ data.accuracy.threshold_rmse }}</td></tr>
+</table>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+const D = {{ chart_data | tojson }};
+if (window.Chart) {
+  new Chart(document.getElementById("chart-traffic"), {
+    data: {
+      labels: D.buckets.map(b => b.bucket),
+      datasets: [
+        {type: "bar", label: "Requests", data: D.buckets.map(b => b.count), yAxisID: "y"},
+        {type: "bar", label: "Errors", data: D.buckets.map(b => b.err_4xx + b.err_5xx), yAxisID: "y"},
+        {type: "line", label: "p50 ms", data: D.buckets.map(b => b.p50_ms), yAxisID: "y1"},
+        {type: "line", label: "p95 ms", data: D.buckets.map(b => b.p95_ms), yAxisID: "y1"}
+      ]
+    },
+    options: {maintainAspectRatio: false, scales: {y1: {position: "right", grid: {drawOnChartArea: false}}}}
+  });
+  new Chart(document.getElementById("chart-errors"), {
+    type: "bar",
+    data: {labels: D.errors.map(e => e.code), datasets: [{label: "Count", data: D.errors.map(e => e.count)}]},
+    options: {indexAxis: "y", maintainAspectRatio: false}
+  });
+  for (const field of D.mix_fields) {
+    const m = D.mix[field], keys = Object.keys(m);
+    new Chart(document.getElementById("chart-mix-" + field), {
+      type: "bar",
+      data: {labels: keys, datasets: [
+        {label: "Logged", data: keys.map(k => m[k].logged_share)},
+        {label: "Training", data: keys.map(k => m[k].training_share)}
+      ]},
+      options: {maintainAspectRatio: false}
+    });
+  }
+}
+</script>
+{% endif %}
+</body>
+</html>
