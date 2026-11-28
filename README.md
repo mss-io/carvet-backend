@@ -43,3 +43,7 @@ The access headers are added by a pre-request script in `bruno/collection.bru`, 
 - Windows: [docs/local-windows.md](docs/local-windows.md)
 - Proxmox homelab (Docker, database, migrations, backups): [docs/deploy-proxmox.md](docs/deploy-proxmox.md)
 - Cloudflare in front of the homelab (tunnel routes, Access, the Worker's token): [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md)
+
+## Releases
+
+The version lives in `pyproject.toml` (`project.version`). When a pull request is merged into `main`, the `Release tag` workflow (`.github/workflows/release-tag.yml`) tags the merge commit as `v<version>`, for example `v1.0.0`. If that tag already exists, it does nothing, so tags never move. To release a new version, bump `project.version` in the pull request and run `uv lock`: a fix is `1.0.1`, a new model version (`models/v2`) is `1.1.0`. Build the container image from the tag (`git checkout v1.0.0`) and push it under the same version, never reusing a tag.
