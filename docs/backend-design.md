@@ -516,13 +516,32 @@ port `8000:8000` (protected by the VM firewall). Deploy: `git pull && docker com
 ## 15. Changes needed in other repos
 
 ### Notebook (`03-carvet-notebook`)
-Add an **export section at the end** of `CarVet.ipynb` and **re-run the whole notebook from the start**,
-so every file comes from one run. The export cells use `df`, `X`, `X_test` and `final_model` from memory.
+
+**Deliverable: a notebook guide, not direct notebook edits.** The builder writes
+`docs/005-backend-export-guide.md` in the notebook repo (on its own branch there), and the team applies it
+to `CarVet.ipynb`. It must follow the format of the existing guides, especially
+`docs/002-fuel-models-tuning-joblib-guide.md` and `docs/004-fuel-time-check-guide.md`:
+
+- **Intro:** what the guide adds and where (which step, after which cell), that it builds on guides 002 and 004, which existing variables the new cells use, and "run the whole notebook from the top first".
+- **About the numbers:** all numbers in the guide come from actually running the code. The builder runs it in the notebook's locked environment before writing the Observation text. For this guide, say plainly that the export **must** be run locally with `uv sync` (Python 3.14, the locked versions), **not in Colab**, because the equivalence check and the card's library versions depend on the exact versions.
+- **"Before you start: decisions this guide makes"** table (Decision | Choice | Why), e.g. re-run everything vs. export only, the equivalence check, dedup key and tie-break for the vehicles CSV, golden sample size and seed, card contents, hashes last, local run instead of Colab.
+- **Run time** note.
+- **"Update existing cells first"**, with exact replacement text in ```` ````markdown ```` blocks:
+  1. Table of Contents: add the new sub-sections.
+  2. A new cell **before the 9.2 save cell** that copies the existing `carvet_fuel_model.joblib` to `carvet_fuel_model.DATA440.joblib` if that copy doesn't exist yet, and checks the copy's hash is `f18867f9…9d65`. This keeps the backup inside the notebook flow instead of a manual step.
+  3. 9.5 Download: move it to the end of Step 9 and download all backend files, not just the model and CO2 JSON.
+  4. Step 10 Summary: add rows for the backend files and the equivalence-check result.
+- **New cells**, each block labelled **Markdown cell** or **Code cell**, in order, with headings that follow the notebook (`###` steps, `####` sub-sections). New sub-sections in Step 9, before Download. Every Code cell gets a Markdown cell before it (what and why) and an **Observation** Markdown cell after it (the real output numbers).
+- **"Done when"** checklist: Restart Kernel & Run All runs without errors, the list of Observation cells whose numbers must be checked against the run, the equivalence check passes (or the documented fallback was used), the files are copied to the backend's `models/v1/`, and no em dashes in new text.
+- **Backend links** section (in place of "Rubric links"): which backend requirement each new cell satisfies, pointing to this design doc's sections.
+
+What the guide's cells must do: re-run the whole notebook from the start, so every file comes from one run.
+The export cells use `df`, `X`, `X_test` and `final_model` from memory.
 Re-running retrains the model, so the new file may not be byte-identical to the one reported in DATA440
 (SHA-256 `f18867f934473c3e598a9054683072e82acd0aa99c425de389bef4e99b059d65`). The run must prove
 it reproduced the same model (constraint 4):
 
-1. **Before re-running**, copy the current model file outside the notebook folder (e.g. `carvet_fuel_model.DATA440.joblib`). The save cell (9.x) overwrites the original.
+1. **Keep the DATA440 model:** the new cell before 9.2 copies it to `carvet_fuel_model.DATA440.joblib` (hash-checked) before the save cell overwrites the original. `carvet_fuel_model.joblib` is committed in the notebook repo, so if it was already overwritten, restore it first with `git checkout -- carvet_fuel_model.joblib`. The `.DATA440` copy is not committed (add it to `.gitignore`).
 2. **Re-run from the start** in the notebook's locked environment (`uv sync`, Python 3.14), so the library versions recorded in the card are the real ones.
 3. **Equivalence check cell:** load the DATA440 copy after verifying it still has hash `f18867f9…9d65`, then assert `np.allclose(old.predict(X), final_model.predict(X))` on all 25,822 rows, and that the reference input still gives 5.83 / 134.
    - **Passes:** the new file is the same model. Use it and record its new hash.
