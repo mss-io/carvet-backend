@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import Settings
+from app.db import make_recorder
 from app.errors import error_response, register_error_handlers
 from app.model_store import load_bundle
 from app.recording import NullRecorder
@@ -78,7 +79,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.started_at = time.time()
         app.state.bundle = bundle
         app.state.search = SearchIndex(rows)
-        yield
+        recorder = make_recorder(settings.db_url)
+        app.state.recorder = recorder
+        try:
+            yield
+        finally:
+            close = getattr(recorder, "close", None)
+            if close:
+                close()  # stops the DB retry thread and disposes the pool
 
     docs_kwargs = (
         {"docs_url": None, "redoc_url": None, "openapi_url": None}

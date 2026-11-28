@@ -1,0 +1,273 @@
+"""MySQL recorder (spec section 9): SQLAlchemy Core, no ORM.
+
+Every write happens in a FastAPI background task after the response. No method here may raise:
+Starlette re-raises background-task exceptions, so all failures are logged, counted and swallowed.
+
+Retry design: when the status turns "down", a daemon thread is started (lazily, at most one at a
+time). It pings every RETRY_INTERVAL_S seconds until a ping succeeds (status "ok") or close() is
+called. close() sets a stop event and joins the thread; the app lifespan calls it on shutdown, so
+no thread outlives the app. A healthy DB never has a retry thread.
+"""
+
+import logging
+import threading
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Column,
+    DateTime,
+    Double,
+    Engine,
+    Integer,
+    MetaData,
+    SmallInteger,
+    String,
+    Table,
+    create_engine,
+    delete,
+    insert,
+    text,
+)
+from sqlalchemy.dialects import mysql
+
+from app.recording import NullRecorder, PredictionRecord, Recorder
+
+logger = logging.getLogger("carvet.db")
+
+RETRY_INTERVAL_S = 30.0
+
+metadata = MetaData()
+
+_id_type = BigInteger().with_variant(mysql.BIGINT(unsigned=True), "mysql").with_variant(Integer(), "sqlite")
+_dt3 = DateTime().with_variant(mysql.DATETIME(fsp=3), "mysql")
+
+prediction_log = Table(
+    "prediction_log",
+    metadata,
+    Column("id", _id_type, primary_key=True, autoincrement=True),
+    Column("created_at", _dt3, nullable=False, index=True),
+    Column("model_version", String(16), nullable=False),
+    Column("model_year", SmallInteger, nullable=False),
+    Column("make", String(64), nullable=False),
+    Column("vehicle_class", String(64), nullable=False),
+    Column("engine_size_l", Double, nullable=False),
+    Column("cylinders", mysql.TINYINT().with_variant(SmallInteger(), "sqlite"), nullable=False),
+    Column("transmission", String(16), nullable=False),
+    Column("fuel_type", String(1), nullable=False),
+    Column("fuel_pred", Double, nullable=False),
+    Column("co2_pred", Double, nullable=False),
+    Column("warning_codes", String(255), nullable=True),
+    Column("latency_ms", Double, nullable=False),
+    Column("vehicle_id", Integer, nullable=True),
+)
+
+search_miss = Table(
+    "search_miss",
+    metadata,
+    Column("id", _id_type, primary_key=True, autoincrement=True),
+    Column("created_at", _dt3, nullable=False, index=True),
+    Column("normalized_query", String(64), nullable=False),
+    Column("best_score", Double, nullable=True),
+)
+
+request_metrics = Table(
+    "request_metrics",
+    metadata,
+    Column("minute", DateTime, primary_key=True),
+    Column("route", String(32), primary_key=True),
+    Column("count", Integer, nullable=False),
+    Column("status_2xx", Integer, nullable=False),
+    Column("status_4xx", Integer, nullable=False),
+    Column("status_5xx", Integer, nullable=False),
+    Column("p50_ms", Double, nullable=True),
+    Column("p95_ms", Double, nullable=True),
+    Column("error_codes", JSON, nullable=True),
+    Column("db_write_failures", Integer, nullable=False, server_default="0"),
+)
+
+
+@dataclass
+class MetricsRow:
+    minute: datetime  # UTC, truncated to the minute
+    route: str
+    count: int
+    status_2xx: int
+    status_4xx: int
+    status_5xx: int
+    p50_ms: float | None = None
+    p95_ms: float | None = None
+    error_codes: dict[str, int] = field(default_factory=dict)
+    db_write_failures: int = 0
+
+
+def _naive_utc(dt: datetime) -> datetime:
+    """MySQL DATETIME has no tz: store naive UTC."""
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(UTC).replace(tzinfo=None)
+    return dt
+
+
+class DbRecorder:
+    def __init__(self, engine: Engine, retry_interval_s: float = RETRY_INTERVAL_S) -> None:
+        self.engine = engine
+        self.failures = 0
+        self._status: Literal["ok", "down"] = "ok"
+        self._retry_interval_s = retry_interval_s
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+
+    @property
+    def status(self) -> Literal["ok", "down"]:
+        return self._status
+
+    # -- health tracking -------------------------------------------------
+
+    def _mark_ok(self) -> None:
+        self._status = "ok"
+
+    def _mark_down(self) -> None:
+        self._status = "down"
+        with self._lock:
+            if self._stop.is_set() or (self._thread is not None and self._thread.is_alive()):
+                return
+            self._thread = threading.Thread(target=self._retry_loop, name="carvet-db-retry", daemon=True)
+            self._thread.start()
+
+    def _fail(self, table: str) -> None:
+        # Log the table name only: never request data (the exception text may echo parameters).
+        logger.error("db write failed", extra={"table": table}, exc_info=False)
+        self.failures += 1
+        self._mark_down()
+
+    def ping(self) -> bool:
+        try:
+            with self.engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except Exception:
+            logger.warning("db ping failed")
+            self._mark_down()
+            return False
+        self._mark_ok()
+        return True
+
+    def _retry_loop(self) -> None:
+        while not self._stop.wait(self._retry_interval_s):
+            try:
+                with self.engine.connect() as conn:
+                    conn.execute(text("SELECT 1"))
+            except Exception:
+                logger.warning("db retry ping failed")
+                continue
+            self._mark_ok()
+            return
+
+    def close(self) -> None:
+        """Stop the retry thread and release pooled connections. Safe to call twice."""
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=5)
+        try:
+            self.engine.dispose()
+        except Exception:
+            logger.warning("db dispose failed")
+
+    # -- writes ----------------------------------------------------------
+
+    def record_prediction(self, rec: PredictionRecord) -> None:
+        try:
+            values = {
+                "created_at": _naive_utc(rec.created_at),
+                "model_version": rec.model_version,
+                "model_year": rec.model_year,
+                "make": rec.make,
+                "vehicle_class": rec.vehicle_class,
+                "engine_size_l": rec.engine_size_l,
+                "cylinders": rec.cylinders,
+                "transmission": rec.transmission,
+                "fuel_type": rec.fuel_type,
+                "fuel_pred": rec.fuel_pred,
+                "co2_pred": rec.co2_pred,
+                "warning_codes": rec.warning_codes,
+                "latency_ms": rec.latency_ms,
+                "vehicle_id": rec.vehicle_id,
+            }
+            with self.engine.begin() as conn:
+                conn.execute(insert(prediction_log).values(**values))
+            self._mark_ok()
+        except Exception:
+            self._fail("prediction_log")
+
+    def record_search_miss(self, query: str, best_score: float | None) -> None:
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(
+                    insert(search_miss).values(
+                        created_at=_naive_utc(datetime.now(UTC)),
+                        normalized_query=query,
+                        best_score=best_score,
+                    )
+                )
+            self._mark_ok()
+        except Exception:
+            self._fail("search_miss")
+
+    def write_metrics(self, rows: list) -> None:
+        if not rows:
+            return
+        try:
+            values = [
+                {
+                    "minute": _naive_utc(r.minute),
+                    "route": r.route,
+                    "count": r.count,
+                    "status_2xx": r.status_2xx,
+                    "status_4xx": r.status_4xx,
+                    "status_5xx": r.status_5xx,
+                    "p50_ms": r.p50_ms,
+                    "p95_ms": r.p95_ms,
+                    "error_codes": r.error_codes or None,
+                    "db_write_failures": r.db_write_failures,
+                }
+                for r in rows
+            ]
+            with self.engine.begin() as conn:
+                conn.execute(insert(request_metrics), values)
+            self._mark_ok()
+        except Exception:
+            self._fail("request_metrics")
+
+    def purge_older_than(self, days: int) -> int:
+        try:
+            cutoff = _naive_utc(datetime.now(UTC)) - timedelta(days=days)
+            total = 0
+            with self.engine.begin() as conn:
+                for table, col in (
+                    (prediction_log, prediction_log.c.created_at),
+                    (search_miss, search_miss.c.created_at),
+                    (request_metrics, request_metrics.c.minute),
+                ):
+                    total += conn.execute(delete(table).where(col < cutoff)).rowcount
+            self._mark_ok()
+            return total
+        except Exception:
+            self._fail("purge")
+            return 0
+
+
+def make_recorder(db_url: str) -> Recorder:
+    if not db_url:
+        return NullRecorder()
+    try:
+        engine = create_engine(db_url, pool_pre_ping=True, connect_args={"connect_timeout": 3})
+    except Exception:
+        logger.error("db engine creation failed; recording disabled")
+        return NullRecorder()
+    recorder = DbRecorder(engine)
+    recorder.ping()  # one startup ping; on failure the retry thread takes over
+    return recorder

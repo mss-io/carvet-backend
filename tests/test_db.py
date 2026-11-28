@@ -1,0 +1,212 @@
+import re
+import threading
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.pool import StaticPool
+
+from app.config import Settings
+from app.db import DbRecorder, MetricsRow, make_recorder, metadata, prediction_log, request_metrics, search_miss
+from app.main import create_app
+from app.recording import NullRecorder, PredictionRecord
+from scripts.migrate import apply_migrations
+
+ROOT = Path(__file__).resolve().parent.parent
+UNREACHABLE = "mysql+pymysql://u:p@127.0.0.1:1/carvet"
+
+
+def sample_record(created_at=None) -> PredictionRecord:
+    return PredictionRecord(
+        created_at=created_at or datetime.now(UTC),
+        model_version="v1",
+        model_year=2020,
+        make="TOYOTA",
+        vehicle_class="SUV",
+        engine_size_l=2.5,
+        cylinders=4,
+        transmission="AS8",
+        fuel_type="X",
+        fuel_pred=8.123456789,
+        co2_pred=190.987654321,
+        warning_codes="make:low_data",
+        latency_ms=1.5,
+        vehicle_id=7,
+    )
+
+
+@pytest.fixture
+def sqlite_recorder():
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    metadata.create_all(engine)
+    rec = DbRecorder(engine)
+    yield rec
+    rec.close()
+
+
+def test_record_prediction(sqlite_recorder):
+    rec = sample_record()
+    sqlite_recorder.record_prediction(rec)
+    with sqlite_recorder.engine.connect() as conn:
+        rows = conn.execute(select(prediction_log)).mappings().all()
+    assert len(rows) == 1
+    row = dict(rows[0])
+    assert row.pop("id") == 1
+    assert row.pop("created_at") == rec.created_at.replace(tzinfo=None)
+    expected = {k: v for k, v in vars(rec).items() if k != "created_at"}
+    assert row == expected
+    assert sqlite_recorder.status == "ok" and sqlite_recorder.failures == 0
+
+
+def test_record_search_miss(sqlite_recorder):
+    sqlite_recorder.record_search_miss("toyta corola", 41.5)
+    sqlite_recorder.record_search_miss("zzz", None)
+    with sqlite_recorder.engine.connect() as conn:
+        rows = conn.execute(select(search_miss).order_by(search_miss.c.id)).mappings().all()
+    assert [(r["normalized_query"], r["best_score"]) for r in rows] == [("toyta corola", 41.5), ("zzz", None)]
+    assert rows[0]["created_at"].tzinfo is None
+
+
+def test_write_metrics_with_error_codes(sqlite_recorder):
+    minute = datetime(2026, 11, 28, 10, 5, tzinfo=UTC)
+    codes = {"model_year:out_of_range:2027": 3, "make:unknown_category": 1}
+    sqlite_recorder.write_metrics(
+        [
+            MetricsRow(minute, "predict", 5, 1, 4, 0, 1.0, 2.0, codes, 0),
+            MetricsRow(minute, "health", 1, 1, 0, 0),
+        ]
+    )
+    with sqlite_recorder.engine.connect() as conn:
+        rows = {r["route"]: r for r in conn.execute(select(request_metrics)).mappings()}
+    assert rows["predict"]["error_codes"] == codes
+    assert rows["predict"]["minute"] == datetime(2026, 11, 28, 10, 5)
+    assert rows["predict"]["status_4xx"] == 4 and rows["predict"]["p95_ms"] == 2.0
+    assert rows["health"]["db_write_failures"] == 0 and rows["health"]["p50_ms"] is None
+
+
+def test_purge_older_than(sqlite_recorder):
+    now = datetime.now(UTC)
+    old, recent = now - timedelta(days=400), now - timedelta(days=10)
+    sqlite_recorder.record_prediction(sample_record(old))
+    sqlite_recorder.record_prediction(sample_record(recent))
+    with sqlite_recorder.engine.begin() as conn:
+        conn.execute(
+            search_miss.insert(),
+            [
+                {"created_at": old.replace(tzinfo=None), "normalized_query": "a", "best_score": None},
+                {"created_at": recent.replace(tzinfo=None), "normalized_query": "b", "best_score": None},
+            ],
+        )
+    sqlite_recorder.write_metrics([MetricsRow(old, "predict", 1, 1, 0, 0), MetricsRow(recent, "predict", 1, 1, 0, 0)])
+    assert sqlite_recorder.purge_older_than(365) == 3
+    with sqlite_recorder.engine.connect() as conn:
+        for table in (prediction_log, search_miss, request_metrics):
+            assert len(conn.execute(select(table)).all()) == 1
+
+
+def test_unreachable_db_never_raises():
+    r = make_recorder(UNREACHABLE)
+    try:
+        assert r.status == "down"  # startup ping failed
+        r.record_prediction(sample_record())
+        assert r.failures == 1 and r.status == "down"
+        r.record_search_miss("x", None)
+        r.write_metrics([MetricsRow(datetime.now(UTC), "predict", 1, 1, 0, 0)])
+        assert r.purge_older_than(365) == 0
+        assert r.failures == 4
+    finally:
+        r.close()
+
+
+def test_non_sqlalchemy_errors_are_swallowed(sqlite_recorder):
+    bad = sample_record()
+    bad.created_at = "not a datetime"  # type: ignore[assignment]
+    sqlite_recorder.record_prediction(bad)
+    sqlite_recorder.write_metrics([object()])
+    assert sqlite_recorder.failures == 2 and sqlite_recorder.status == "down"
+
+
+def test_retry_recovers_and_close_stops_thread():
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    metadata.create_all(engine)
+    rec = DbRecorder(engine, retry_interval_s=0.01)
+    bad = sample_record()
+    bad.created_at = "x"  # type: ignore[assignment]
+    rec.record_prediction(bad)  # fails -> down -> retry thread pings the healthy engine
+    rec._thread.join(timeout=5)
+    assert rec.status == "ok" and rec.failures == 1
+    rec.close()
+
+
+def test_close_stops_retry_thread():
+    r = make_recorder(UNREACHABLE)
+    thread = r._thread
+    assert thread is not None and thread.is_alive()
+    r.close()
+    assert not thread.is_alive()
+    assert "carvet-db-retry" not in [t.name for t in threading.enumerate()]
+
+
+def test_make_recorder_empty_is_null():
+    assert isinstance(make_recorder(""), NullRecorder)
+
+
+def test_app_works_with_db_down(fake_models_dir, valid):
+    settings = Settings(models_dir=fake_models_dir, db_url=UNREACHABLE)
+    with TestClient(create_app(settings)) as c:
+        assert c.get("/health").json()["db"] == "down"
+        assert c.post("/predict", json=valid).status_code == 200
+        assert c.get("/health").json()["db"] == "down"
+    assert "carvet-db-retry" not in [t.name for t in threading.enumerate()]
+
+
+def _sql_schema(sql: str) -> dict[str, set[str]]:
+    sql = re.sub(r"--[^\n]*", "", sql)
+    tables = {}
+    for name, body in re.findall(r"CREATE TABLE (\w+) \((.*?)\n\);", sql, re.S):
+        items, depth, cur = [], 0, ""
+        for ch in body:
+            depth += ch == "("
+            depth -= ch == ")"
+            if ch == "," and depth == 0:
+                items.append(cur)
+                cur = ""
+            else:
+                cur += ch
+        items.append(cur)
+        cols = set()
+        for item in items:
+            first = item.split()[0]
+            if first.upper() not in {"KEY", "PRIMARY", "UNIQUE"}:
+                cols.add(first)
+        tables[name] = cols
+    return tables
+
+
+def test_sql_matches_metadata():
+    schema = _sql_schema((ROOT / "migrations" / "001_init.sql").read_text())
+    schema.pop("schema_migrations")
+    assert schema == {t.name: {c.name for c in t.columns} for t in metadata.sorted_tables}
+
+
+def test_apply_migrations_order_and_idempotent(tmp_path):
+    (tmp_path / "002_b.sql").write_text("CREATE TABLE b (id INTEGER); -- note; here\nINSERT INTO b VALUES (1);")
+    (tmp_path / "001_a.sql").write_text(
+        "CREATE TABLE schema_migrations (version VARCHAR(64) PRIMARY KEY, applied_at DATETIME NOT NULL);\n"
+        "CREATE TABLE a (id INTEGER);"
+    )
+    (tmp_path / "notes.txt").write_text("ignored")
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    assert apply_migrations(engine, tmp_path) == ["001_a", "002_b"]
+    assert apply_migrations(engine, tmp_path) == []
+    engine.dispose()
+
+
+def test_migrate_main_requires_url(monkeypatch, capsys):
+    from scripts.migrate import main
+
+    monkeypatch.delenv("CARVET_MIGRATE_DB_URL", raising=False)
+    assert main() != 0
+    assert "CARVET_MIGRATE_DB_URL" in capsys.readouterr().err
