@@ -383,3 +383,18 @@ def test_no_logged_predictions_shows_no_mix(seeded, sqlite_recorder):
         conn.execute(prediction_log.delete())
     mix = seeded(1)["input_mix"]
     assert all(mix[f] == {} for f in ("fuel_type", "make", "vehicle_class", "model_year"))
+
+
+def test_first_chart_point_is_a_whole_period(sqlite_recorder, client):
+    from app.dashboard import fetch_dashboard
+    # A row at the start of the oldest daily bucket must be included, not cut off by "now - 30 days".
+    now = _now()
+    start = (now - timedelta(days=30)).replace(hour=0, minute=0, second=0, microsecond=0)
+    with sqlite_recorder.engine.begin() as conn:
+        conn.execute(insert(request_metrics), [{
+            "minute": start + timedelta(minutes=1), "route": "predict", "count": 9, "status_2xx": 9,
+            "status_4xx": 0, "status_5xx": 0, "p50_ms": 1.0, "p95_ms": 1.0, "error_codes": None,
+            "db_write_failures": 0}])
+    d = fetch_dashboard(sqlite_recorder.engine, 30, client.app.state.search, client.app.state.bundle.card)
+    series = activity_series(d["traffic"], 30)
+    assert series["predictions"][0] == 9

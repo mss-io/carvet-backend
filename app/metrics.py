@@ -160,10 +160,7 @@ async def flush_once(app: FastAPI, now: datetime) -> None:
             same = [r for r in rows if r.minute == first_minute]
             target = next((r for r in same if r.route == "health"), same[0])
             target.db_write_failures = delta
-        result = await run_in_threadpool(recorder.write_metrics, rows)
-        # write_metrics returns the rows it could not write. Older or fake recorders may return
-        # None or a bool: None/True mean "all written", False means "nothing written".
-        dropped = list(rows) if result is False else ([] if result in (None, True) else result)
+        dropped = await run_in_threadpool(recorder.write_metrics, rows) or []  # rows not written
         if target is None or not any(r is target for r in dropped):
             app.state.metrics_failures_seen = failures  # the delta reached the database
     except Exception:
@@ -179,8 +176,10 @@ async def flush_loop(app: FastAPI) -> None:
             due = last_purge is None or time.monotonic() - last_purge >= PURGE_INTERVAL_S
             # While the DB is down the purge would be skipped: try again on the next tick, not in a day.
             if due and getattr(recorder, "status", "ok") != "down":
-                last_purge = time.monotonic()
+                failures_before = getattr(recorder, "failures", 0)
                 await run_in_threadpool(recorder.purge_older_than, RETENTION_DAYS)
+                if getattr(recorder, "failures", 0) == failures_before:  # it worked: next one in a day
+                    last_purge = time.monotonic()
         except Exception:
             logger.exception("purge failed")
         await asyncio.sleep(FLUSH_INTERVAL_S)

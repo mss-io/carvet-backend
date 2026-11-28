@@ -130,7 +130,9 @@ def _accuracy(conn, since: datetime, index: SearchIndex, card: ModelCard) -> dic
 
 
 def fetch_dashboard(engine: Engine, days: int, index: SearchIndex, card: ModelCard) -> dict:
-    since = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=days)
+    # Start at the first chart bucket (hour, 6 hours or day), so its first point is a whole period.
+    unit = "day" if days >= 30 else "6 hours" if days >= 7 else "hour"
+    since = _bucket_start(datetime.now(UTC).replace(tzinfo=None) - timedelta(days=days), unit)
     with engine.connect() as conn:
         return {
             "days": days,

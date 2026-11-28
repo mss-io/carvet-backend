@@ -550,3 +550,43 @@ def test_migration_sql_with_colons_in_literals(tmp_path):
     )
     engine = create_engine("sqlite://", poolclass=StaticPool)
     assert apply_migrations(engine, tmp_path) == ["001_a"]
+
+
+def test_migration_statements_skip_driver_formatting(tmp_path, monkeypatch):
+    # pymysql %-formats a statement whenever parameters are passed (even {}); "100%" must survive.
+    from sqlalchemy.engine import Connection
+
+    seen = []
+    real = Connection.exec_driver_sql
+
+    def spy(self, statement, parameters=None, execution_options=None):
+        seen.append((statement, (execution_options or {}).get("no_parameters")))
+        return real(self, statement, parameters, execution_options)
+
+    monkeypatch.setattr(Connection, "exec_driver_sql", spy)
+    (tmp_path / "001_a.sql").write_text(
+        "CREATE TABLE schema_migrations (version VARCHAR(64) PRIMARY KEY, applied_at DATETIME NOT NULL);\n"
+        "CREATE TABLE a (note VARCHAR(20) DEFAULT 'done 100%');\n"
+    )
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    assert apply_migrations(engine, tmp_path) == ["001_a"]
+    ours = [(st, flag) for st, flag in seen if st.startswith("CREATE TABLE")]  # not SQLAlchemy's own PRAGMAs
+    assert len(ours) == 2 and all(flag is True for _, flag in ours)
+
+
+def test_per_row_fallback_reports_only_rows_not_written(sqlite_recorder):
+    from sqlalchemy.exc import OperationalError as OpErr
+    minute = datetime(2026, 11, 28, 10, 5, tzinfo=UTC)
+    sqlite_recorder.write_metrics([MetricsRow(minute, "predict", 1, 1, 0, 0)])  # makes the batch collide
+    health, predict, search = (MetricsRow(minute, r, 1, 1, 0, 0) for r in ("health", "predict", "search"))
+    real_begin, calls = sqlite_recorder.engine.begin, []
+
+    def begin():
+        calls.append(1)
+        if len(calls) == 4:  # batch, health, predict (duplicate) ... then search hits a timeout
+            raise OpErr("INSERT", {}, Exception("timed out"))
+        return real_begin()
+
+    sqlite_recorder.engine.begin = begin
+    dropped = sqlite_recorder.write_metrics([health, predict, search])
+    assert health not in dropped and predict in dropped and search in dropped

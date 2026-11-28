@@ -373,3 +373,39 @@ async def test_purge_is_retried_while_the_db_is_down(client, monkeypatch):
     await asyncio.sleep(0.05)
     task.cancel()
     assert rec.purges == [365]  # ran as soon as the DB was back, not a day later
+
+
+def test_wrong_method_keeps_the_allow_header(admin_client):
+    r = admin_client.post("/health")
+    assert r.status_code == 405 and r.json()["detail"][0]["type"] == "method_not_allowed"
+    assert "GET" in r.headers.get("allow", "")
+
+
+@pytest.mark.anyio
+async def test_failed_purge_is_retried_next_tick(client, monkeypatch):
+    import asyncio
+    import app.metrics as metrics_mod
+
+    class FailsOnce(FakeRecorder):
+        def purge_older_than(self, days):
+            self.purges.append(days)
+            if len(self.purges) == 1:
+                self.failures += 1  # what DbRecorder does when its purge fails
+            return 0
+
+        @property
+        def status(self):
+            return "ok"
+
+    rec = FailsOnce()
+    client.app.state.recorder = rec
+    monkeypatch.setattr(metrics_mod, "FLUSH_INTERVAL_S", 0.01)
+    task = asyncio.create_task(metrics_mod.flush_loop(client.app))
+    await asyncio.sleep(0.08)
+    task.cancel()
+    assert rec.purges[:2] == [365, 365] and len(rec.purges) == 2  # retried once, then done for the day
+
+
+def test_null_recorder_writes_report_nothing_dropped():
+    from app.recording import NullRecorder
+    assert NullRecorder().write_metrics([object()]) == []

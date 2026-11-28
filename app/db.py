@@ -310,13 +310,19 @@ class DbRecorder:
             except IntegrityError:
                 # One row already exists (the wall clock stepped back over a flushed minute): insert
                 # row by row so that duplicate is the only one dropped, not the whole batch.
-                for row, value in zip(rows, values):
+                for i, (row, value) in enumerate(zip(rows, values)):
                     try:
                         with self.engine.begin() as conn:
                             conn.execute(insert(request_metrics).values(**value))
                     except IntegrityError as exc:
                         self._fail("request_metrics", exc)
                         dropped.append(row)
+                    except Exception as exc:
+                        # Any other error (timeout, lost connection): this row and the rest are not
+                        # written. Rows before it are, so report exactly those that are missing.
+                        self._fail("request_metrics", exc)
+                        dropped.extend(rows[i:])
+                        break
             self._mark_ok()
             return dropped
         except Exception as exc:

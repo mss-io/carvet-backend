@@ -28,7 +28,9 @@ class Recorder(Protocol):
 
     def record_search_miss(self, query: str, best_score: float | None) -> None: ...
 
-    def write_metrics(self, rows: list) -> None: ...
+    def write_metrics(self, rows: list) -> list:
+        """Write the rows; return the ones that were NOT written (an empty list: all written)."""
+        ...
 
     def purge_older_than(self, days: int) -> int: ...
 
@@ -43,8 +45,8 @@ class NullRecorder:
     def record_search_miss(self, query: str, best_score: float | None) -> None:
         pass
 
-    def write_metrics(self, rows: list) -> None:
-        pass
+    def write_metrics(self, rows: list) -> list:
+        return []
 
     def purge_older_than(self, days: int) -> int:
         return 0

@@ -11,8 +11,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.validation import InputRejected, PredictRequest
 
 
-def error_response(status: int, errors: list[dict]) -> JSONResponse:
-    return JSONResponse(status_code=status, content={"detail": errors})
+def error_response(status: int, errors: list[dict], headers: dict | None = None) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"detail": errors}, headers=headers)
 
 
 def _entry(loc: list[Any], msg: str, type_: str, ctx: dict | None = None) -> dict:
@@ -62,7 +62,8 @@ async def _http_handler(request: Request, exc: StarletteHTTPException) -> JSONRe
     type_ = _HTTP_TYPES.get(exc.status_code, "http_error")
     msg = exc.detail if isinstance(exc.detail, str) else type_
     _set_codes(request, [type_])
-    return error_response(exc.status_code, [_entry([], msg, type_)])
+    # Keep the exception's headers, such as Allow on a 405 (RFC 9110).
+    return error_response(exc.status_code, [_entry([], msg, type_)], headers=getattr(exc, "headers", None))
 
 
 async def _unhandled_handler(request: Request, exc: Exception) -> JSONResponse:

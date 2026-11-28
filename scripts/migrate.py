@@ -98,8 +98,9 @@ def apply_migrations(engine: Engine, migrations_dir: Path) -> list[str]:
             statements = _statements(path.read_text())
             for n, stmt in enumerate(statements, start=1):
                 try:
-                    # Raw SQL: text() would read ":name" inside a string literal as a bind parameter.
-                    conn.exec_driver_sql(stmt)
+                    # Raw SQL: text() would read ":name" inside a string literal as a bind parameter,
+                    # and no_parameters stops pymysql from %-formatting it ("100%" stays as written).
+                    conn.exec_driver_sql(stmt, execution_options={"no_parameters": True})
                 except Exception as exc:
                     conn.rollback()
                     done_part = (
