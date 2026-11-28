@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.validation import InputRejected
+from app.validation import InputRejected, PredictRequest
 
 
 def error_response(status: int, errors: list[dict]) -> JSONResponse:
@@ -26,12 +26,16 @@ def _set_codes(request: Request, codes: list[str]) -> None:
     request.state.error_codes = codes
 
 
+def _code(loc: list[Any], type_: str) -> str:
+    # loc[-1] can be client-controlled (extra keys, JSON offsets); only known fields are kept.
+    if len(loc) > 1 and loc[-1] in PredictRequest.model_fields:
+        return f"{loc[-1]}:{type_}"
+    return f"body:{type_}" if loc else type_
+
+
 async def _validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     errors = [_entry(list(e["loc"]), e["msg"], e["type"], e.get("ctx")) for e in exc.errors()]
-    _set_codes(
-        request,
-        [f"{e['loc'][-1]}:{e['type']}" if len(e["loc"]) > 1 else e["type"] for e in errors],
-    )
+    _set_codes(request, [_code(e["loc"], e["type"]) for e in errors])
     return error_response(422, errors)
 
 

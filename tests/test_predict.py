@@ -79,6 +79,32 @@ def test_error_codes_recorded(settings, valid):
     assert seen[-1] == ["model_year:out_of_range:2027", "make:unknown_category"]
 
 
+def _codes_for(settings, **kwargs):
+    app = create_app(settings)
+    seen = []
+
+    @app.middleware("http")
+    async def spy(request, call_next):
+        response = await call_next(request)
+        seen.append(getattr(request.state, "error_codes", None))
+        return response
+
+    with TestClient(app) as c:
+        c.post("/predict", **kwargs)
+    return seen[-1]
+
+
+def test_error_codes_for_extra_key_are_fixed(settings, valid):
+    assert _codes_for(settings, json={**valid, "x" * 500: 1}) == ["body:extra_forbidden"]
+
+
+def test_error_codes_for_invalid_json_are_fixed(settings):
+    codes = _codes_for(
+        settings, content=b'{"make": ', headers={"content-type": "application/json"}
+    )
+    assert codes == ["body:json_invalid"]
+
+
 def test_extra_field_rejected(client, valid):
     r = client.post("/predict", json={**valid, "color": "red"})
     assert r.status_code == 422
