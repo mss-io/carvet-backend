@@ -46,7 +46,7 @@ CORS: the browser only ever talks to its own origin. Every error, from the API o
 uses one shape: {"detail": [{"loc": [...], "msg": "...", "type": "...", "ctx": {...}?}]}.
 
 1) GET /api/meta  (load once per page view; values come from the trained model)
-{"model_version": "v1", "trained_at": "2026-11-28",
+{"version": "1.0.2", "model_version": "v1", "trained_at": "2026-11-28",
  "fields": {
    "model_year":    {"type": "int",   "min": 1995, "max": 2026},
    "engine_size_l": {"type": "float", "min": 0.8,  "max": 8.4},
@@ -97,7 +97,7 @@ Sorted best first; an empty list is a normal answer ("no car found").
 Unknown make or model: 404 {"detail": [{"loc": [], "msg": "Unknown make or model.", "type": "not_found"}]}.
 Known name, no rows that year: 200 with an empty list.
 
-5) GET /api/health  {"status": "ok", "model_version": "v1", "model_sha256_ok": true, ...}
+5) GET /api/health  {"status": "ok", "version": "1.0.2", "model_version": "v1", "model_sha256_ok": true, ...}
 Not needed by the UI; allow it through the Worker for smoke tests.
 
 Other statuses: 413 type "too_large" (body over 2 KB), 429 type "rate_limited" (from the Worker),

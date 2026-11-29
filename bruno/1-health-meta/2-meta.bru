@@ -15,6 +15,7 @@ tests {
     expect(res.status).to.equal(200);
   });
   test("ranges and categories", function () {
+    expect(res.body.version).to.match(/^\d+\.\d+\.\d+$/);
     expect(res.body.model_version).to.equal("v1");
     expect(res.body.fields.model_year.min).to.equal(1995);
     expect(res.body.fields.model_year.max).to.equal(2026);

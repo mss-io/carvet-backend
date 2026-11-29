@@ -21,6 +21,7 @@ from app.recording import NullRecorder
 from app.routes.internal import is_admin_host
 from app.routes import health, internal, meta, predict, search
 from app.search import SearchIndex, load_vehicles, validate_vehicle_rows
+from app.version import APP_VERSION
 
 MAX_BODY_BYTES = 2048
 
@@ -210,7 +211,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.env == "prod"
         else {}
     )
-    app = FastAPI(title="Carvet", lifespan=lifespan, **docs_kwargs)
+    app = FastAPI(title="Carvet", version=APP_VERSION, lifespan=lifespan, **docs_kwargs)
     app.state.settings = settings
     app.state.recorder = NullRecorder()
     app.state.metrics = Metrics()

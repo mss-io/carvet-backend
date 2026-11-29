@@ -16,6 +16,7 @@ tests {
   });
   test("model is loaded and verified", function () {
     expect(res.body.status).to.equal("ok");
+    expect(res.body.version).to.match(/^\d+\.\d+\.\d+$/);
     expect(res.body.model_version).to.equal("v1");
     expect(res.body.model_sha256_ok).to.equal(true);
     expect(res.body.search_rows).to.be.above(0);
