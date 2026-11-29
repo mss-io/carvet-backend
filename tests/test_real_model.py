@@ -70,7 +70,10 @@ def test_real_typos(real_client, q, make, model_contains):
     assert any(h["make"] == make and model_contains in h["model"] for h in res[:3])
 
 
-@pytest.mark.parametrize("q", ["asdfasdgf", "xyz123", "zzzzzz", "123456", "notacarname"])
+@pytest.mark.parametrize(
+    "q",
+    ["asdfasdgf", "xyz123", "zzzzzz", "123456", "notacarname", "asdf zxcv", "foo bar baz", "xyz 123", "asdf z asdf"],
+)
 def test_real_gibberish_returns_empty_and_records_miss(real_client, q):
     recorded = []
     orig = real_client.app.state.recorder.record_search_miss
@@ -99,7 +102,9 @@ def test_real_gibberish_returns_empty_and_records_miss(real_client, q):
         ("gt", "Ford", "GT"),
         ("323", "Mazda", "323"),
         ("toyota camry 2024", "Toyota", "Camry"),
+        ("toyota camry hybrid 2024", "Toyota", "Camry Hybrid"),
         ("ford f150 lariat", "Ford", "F-150"),
+        ("ford f150 4x4 2024", "Ford", "F-150 4X4"),
     ],
 )
 def test_real_valid_and_short_queries(real_client, q, make, model):

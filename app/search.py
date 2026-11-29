@@ -172,7 +172,8 @@ class _Entry:
 class SearchIndex:
     # Forms scored per entry: make+model, model, and their compact forms (spec section 8).
     _FORMS = 4
-    _TOKEN_SET_WEIGHT = 0.95
+    _TOKEN_SET_BASE = 0.90
+    _TOKEN_SET_SPAN = 0.05
 
     def __init__(self, rows: list[VehicleRow]) -> None:
         self.rows = sorted(rows, key=lambda r: r.vehicle_id)
@@ -249,6 +250,7 @@ class SearchIndex:
             if qi == 0:
                 lt_full = np.flatnonzero(shorter & is_full_spaced)
                 if len(lt_full):
+                    weights = self._TOKEN_SET_BASE + self._TOKEN_SET_SPAN * (choice_lens[lt_full] / qlen)
                     matrix[qi, lt_full] = (
                         process.cdist(
                             [q],
@@ -257,7 +259,7 @@ class SearchIndex:
                             dtype=np.float32,
                             workers=1,
                         )[0]
-                        * self._TOKEN_SET_WEIGHT
+                        * weights
                     )
                 lt_other = np.flatnonzero(shorter & ~is_full_spaced)
             else:

@@ -350,10 +350,15 @@ def _short_model_index():
         _row(10, "Toyota", "4Runner 4WD (Part-Time 4WD)"),
         _row(11, "Ford", "F-150"),
         _row(12, "Ford", "Bronco Badlands 4WD"),
+        _row(13, "Toyota", "Camry Hybrid"),
+        _row(14, "Ford", "F-150 4X4"),
     ])
 
 
-@pytest.mark.parametrize("q", ["asdfasdgf", "xyz123", "zzzzzz", "123456", "notacarname"])
+@pytest.mark.parametrize(
+    "q",
+    ["asdfasdgf", "xyz123", "zzzzzz", "123456", "notacarname", "asdf zxcv", "foo bar baz", "xyz 123", "asdf z asdf"],
+)
 def test_gibberish_does_not_match_short_models(q):
     hits, best = _short_model_index().search(q)
     assert hits == []
@@ -367,7 +372,9 @@ def test_gibberish_does_not_match_short_models(q):
     ("gt", ("Ford", "GT")),
     ("323", ("Mazda", "323")),
     ("toyota camry 2024", ("Toyota", "Camry")),
+    ("toyota camry hybrid 2024", ("Toyota", "Camry Hybrid")),
     ("ford f150 lariat", ("Ford", "F-150")),
+    ("ford f150 4x4 2024", ("Ford", "F-150 4X4")),
 ])
 def test_short_and_extra_word_queries_keep_top_hit(q, expected):
     hits, _ = _short_model_index().search(q)
@@ -375,8 +382,10 @@ def test_short_and_extra_word_queries_keep_top_hit(q, expected):
 
 
 @pytest.mark.parametrize("q,kw", [
-    ("gt", {"make": "Ford"}),          # all choices >= query len (shorter slices empty)
-    ("x" * 50, {"make": "Nissan"}),    # all choices < query len (ge slice empty)
+    ("ats", {"make": "Cadillac"}),     # 1-entry filter, shorter slices empty
+    ("gt", {"make": "Ford"}),          # multi-entry filter, shorter slices empty
+    ("x" * 50, {"make": "Nissan"}),    # 1-entry filter, ge slice empty (miss)
+    ("nissan z 2024", {"make": "Nissan"}),  # 1-entry filter, ge slice empty (hit)
     ("toyota camry 2024", {"make": "Toyota", "year": 2024}),
     ("xyz123", {"make": "Nissan"}),
 ])
@@ -390,3 +399,5 @@ def test_asymmetric_filtered_matches_unfiltered(q, kw):
     ]
     assert filtered == keep
     assert f_best is not None
+    if not filtered:
+        assert f_best < 70.0
