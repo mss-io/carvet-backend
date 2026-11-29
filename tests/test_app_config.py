@@ -3,11 +3,14 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from app.version import APP_VERSION
 
 
 def test_docs_enabled_in_dev():
     c = TestClient(create_app(Settings(env="dev")))
-    assert c.get("/openapi.json").status_code == 200
+    res = c.get("/openapi.json")
+    assert res.status_code == 200
+    assert res.json()["info"]["version"] == APP_VERSION
 
 
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])

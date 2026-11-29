@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request
 
 from app.model_store import COLUMN_TO_FIELD, FIELD_TO_COLUMN, NUMERIC_FIELDS
+from app.version import APP_VERSION
 
 router = APIRouter()
 
@@ -29,6 +30,7 @@ def meta(request: Request) -> dict:
         fields[field] = entry
     test = card.metrics.test
     return {
+        "version": APP_VERSION,
         "model_version": card.version,
         "trained_at": card.trained_at,
         "fields": fields,
