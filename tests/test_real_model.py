@@ -70,6 +70,46 @@ def test_real_typos(real_client, q, make, model_contains):
     assert any(h["make"] == make and model_contains in h["model"] for h in res[:3])
 
 
+@pytest.mark.parametrize("q", ["asdfasdgf", "xyz123", "zzzzzz", "123456", "notacarname"])
+def test_real_gibberish_returns_empty_and_records_miss(real_client, q):
+    recorded = []
+    orig = real_client.app.state.recorder.record_search_miss
+    real_client.app.state.recorder.record_search_miss = lambda query, best: recorded.append((query, best))
+    try:
+        r = real_client.get("/search", params={"q": q})
+    finally:
+        real_client.app.state.recorder.record_search_miss = orig
+    assert r.status_code == 200
+    assert r.json()["results"] == []
+    assert len(recorded) == 1
+    assert recorded[0][0] == q
+    assert recorded[0][1] is not None and recorded[0][1] < 70.0
+
+
+@pytest.mark.parametrize(
+    "q,make,model",
+    [
+        ("toyta", "Toyota", ""),
+        ("camry", "Toyota", "Camry"),
+        ("rav4", "Toyota", "RAV4"),
+        ("civic", "Honda", "Civic"),
+        ("nissan z", "Nissan", "Z"),
+        ("ats", "Cadillac", "ATS"),
+        ("gs f", "Lexus", "GS F"),
+        ("gt", "Ford", "GT"),
+        ("323", "Mazda", "323"),
+        ("toyota camry 2024", "Toyota", "Camry"),
+        ("ford f150 lariat", "Ford", "F-150"),
+    ],
+)
+def test_real_valid_and_short_queries(real_client, q, make, model):
+    res = real_client.get("/search", params={"q": q}).json()["results"]
+    assert res
+    assert res[0]["make"] == make
+    if model:
+        assert res[0]["model"] == model
+
+
 def _hummer_row():
     v = pd.read_csv(f"{MODEL_DIR}/carvet_vehicles_v1.csv")
     row = v[v["Make"] == "Hummer"].iloc[0]
