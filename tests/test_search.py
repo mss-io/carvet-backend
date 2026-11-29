@@ -314,3 +314,79 @@ def test_filtered_search_without_hits_is_not_a_miss(client, capture_recorder, pa
 def test_spelled_out_makes_are_not_doubled(q, expected):
     from app.search import prepare_query
     assert prepare_query(q) == expected
+
+
+def _row(vehicle_id: int, make: str, model: str, year: int = 2024):
+    from app.search import VehicleRow
+
+    return VehicleRow(
+        vehicle_id=vehicle_id,
+        model=model,
+        model_year=year,
+        make=make,
+        vehicle_class="Compact",
+        engine_size_l=2.0,
+        cylinders=4,
+        transmission="A6",
+        fuel_type="X",
+        official_fuel=8.0,
+        official_co2=185.0,
+    )
+
+
+def _short_model_index():
+    from app.search import SearchIndex
+
+    return SearchIndex([
+        _row(1, "Nissan", "Z"),
+        _row(2, "Lexus", "GS F"),
+        _row(3, "Cadillac", "ATS"),
+        _row(4, "Mazda", "323", year=1995),
+        _row(5, "Ferrari", "456", year=2003),
+        _row(6, "Ford", "GT"),
+        _row(7, "Bentley", "Arnage", year=2009),
+        _row(8, "Porsche", "Macan"),
+        _row(9, "Toyota", "Camry"),
+        _row(10, "Toyota", "4Runner 4WD (Part-Time 4WD)"),
+        _row(11, "Ford", "F-150"),
+        _row(12, "Ford", "Bronco Badlands 4WD"),
+    ])
+
+
+@pytest.mark.parametrize("q", ["asdfasdgf", "xyz123", "zzzzzz", "123456", "notacarname"])
+def test_gibberish_does_not_match_short_models(q):
+    hits, best = _short_model_index().search(q)
+    assert hits == []
+    assert best is not None and best < 70.0
+
+
+@pytest.mark.parametrize("q,expected", [
+    ("nissan z", ("Nissan", "Z")),
+    ("ats", ("Cadillac", "ATS")),
+    ("gs f", ("Lexus", "GS F")),
+    ("gt", ("Ford", "GT")),
+    ("323", ("Mazda", "323")),
+    ("toyota camry 2024", ("Toyota", "Camry")),
+    ("ford f150 lariat", ("Ford", "F-150")),
+])
+def test_short_and_extra_word_queries_keep_top_hit(q, expected):
+    hits, _ = _short_model_index().search(q)
+    assert hits and (hits[0].make, hits[0].model) == expected
+
+
+@pytest.mark.parametrize("q,kw", [
+    ("gt", {"make": "Ford"}),          # all choices >= query len (shorter slices empty)
+    ("x" * 50, {"make": "Nissan"}),    # all choices < query len (ge slice empty)
+    ("toyota camry 2024", {"make": "Toyota", "year": 2024}),
+    ("xyz123", {"make": "Nissan"}),
+])
+def test_asymmetric_filtered_matches_unfiltered(q, kw):
+    index = _short_model_index()
+    filtered, f_best = index.search(q, **kw)
+    unfiltered, _ = _short_model_index().search(q)
+    keep = [
+        h for h in unfiltered
+        if ("make" not in kw or h.make == kw["make"]) and ("year" not in kw or kw["year"] in h.years)
+    ]
+    assert filtered == keep
+    assert f_best is not None

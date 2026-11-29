@@ -172,6 +172,7 @@ class _Entry:
 class SearchIndex:
     # Forms scored per entry: make+model, model, and their compact forms (spec section 8).
     _FORMS = 4
+    _TOKEN_SET_WEIGHT = 0.95
 
     def __init__(self, rows: list[VehicleRow]) -> None:
         self.rows = sorted(rows, key=lambda r: r.vehicle_id)
@@ -188,6 +189,8 @@ class SearchIndex:
         for e in self._entries:
             full = f"{e.make} {e.model}"
             self._choices += [normalize(full), normalize(e.model), compact(full), compact(e.model)]
+        self._choice_lens = np.array([len(c) for c in self._choices], dtype=np.int32)
+        self._is_full_spaced = np.tile([True, False, False, False], len(self._entries))
         self._by_make: dict[str, list[int]] = {}
         self._by_year: dict[int, set[int]] = {}
         for i, e in enumerate(self._entries):
@@ -226,6 +229,45 @@ class SearchIndex:
             found = [i for i in found if i in in_year]
         return list(found)
 
+    def _score_choices(
+        self,
+        queries: list[str],
+        choices: list[str],
+        choice_lens: np.ndarray,
+        is_full_spaced: np.ndarray,
+    ) -> np.ndarray:
+        """Score queries asymmetrically so short candidates cannot slide inside longer queries."""
+        matrix = np.zeros((len(queries), len(choices)), dtype=np.float32)
+        for qi, q in enumerate(queries):
+            qlen = len(q)
+            ge = np.flatnonzero(choice_lens >= qlen)
+            if len(ge):
+                matrix[qi, ge] = process.cdist(
+                    [q], [choices[i] for i in ge], scorer=fuzz.WRatio, dtype=np.float32, workers=1
+                )[0]
+            shorter = choice_lens < qlen
+            if qi == 0:
+                lt_full = np.flatnonzero(shorter & is_full_spaced)
+                if len(lt_full):
+                    matrix[qi, lt_full] = (
+                        process.cdist(
+                            [q],
+                            [choices[i] for i in lt_full],
+                            scorer=fuzz.token_set_ratio,
+                            dtype=np.float32,
+                            workers=1,
+                        )[0]
+                        * self._TOKEN_SET_WEIGHT
+                    )
+                lt_other = np.flatnonzero(shorter & ~is_full_spaced)
+            else:
+                lt_other = np.flatnonzero(shorter)
+            if len(lt_other):
+                matrix[qi, lt_other] = process.cdist(
+                    [q], [choices[i] for i in lt_other], scorer=fuzz.ratio, dtype=np.float32, workers=1
+                )[0]
+        return matrix
+
     def _search_prepared(
         self, query: str, year: int | None, make: str | None, limit: int
     ) -> tuple[tuple[NameHit, ...], float | None]:
@@ -235,11 +277,15 @@ class SearchIndex:
         if candidates is None:
             candidates = list(range(len(self._entries)))
             choices = self._choices
+            choice_lens = self._choice_lens
+            is_full_spaced = self._is_full_spaced
         else:  # score only the filtered subset
             n = self._FORMS
             choices = [c for i in candidates for c in self._choices[i * n:(i + 1) * n]]
+            choice_lens = np.concatenate([self._choice_lens[i * n:(i + 1) * n] for i in candidates])
+            is_full_spaced = np.tile([True, False, False, False], len(candidates))
         queries = [query, query.replace(" ", "")]
-        matrix = process.cdist(queries, choices, scorer=fuzz.WRatio, dtype=np.float32, workers=1)
+        matrix = self._score_choices(queries, choices, choice_lens, is_full_spaced)
         per_entry = matrix.max(axis=0).reshape(len(candidates), self._FORMS).max(axis=1)
         scored = [(float(s), self._entries[i]) for s, i in zip(per_entry, candidates, strict=True)]
         best = max(s for s, _ in scored)
