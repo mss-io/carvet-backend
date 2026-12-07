@@ -22,9 +22,16 @@ def fake_models_dir(_fake_models_cache, tmp_path):
     return shutil.copytree(_fake_models_cache, tmp_path / "models")
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _disable_metrics_port_in_tests():
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("CARVET_METRICS_PORT", "0")
+        yield
+
+
 @pytest.fixture
 def settings(fake_models_dir):
-    return Settings(models_dir=fake_models_dir, db_url="")
+    return Settings(models_dir=fake_models_dir, db_url="", metrics_port=0)
 
 
 @pytest.fixture

@@ -31,3 +31,17 @@ def test_log_level_typo_is_a_clear_settings_error():
     with pytest.raises(pydantic.ValidationError, match="log_level"):
         Settings(log_level="verbose")
     assert Settings(log_level="debug").log_level == "DEBUG"
+
+
+def test_metrics_port_default_and_env(monkeypatch):
+    monkeypatch.delenv("CARVET_METRICS_PORT", raising=False)
+    assert Settings().metrics_port == 9000
+    monkeypatch.setenv("CARVET_METRICS_PORT", "0")
+    assert Settings().metrics_port == 0
+
+
+@pytest.mark.parametrize("bad", [-1, 65536])
+def test_metrics_port_rejects_out_of_range(bad):
+    import pydantic
+    with pytest.raises(pydantic.ValidationError, match="metrics_port"):
+        Settings(metrics_port=bad)

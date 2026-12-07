@@ -142,3 +142,7 @@ def test_real_warnings(real_client, change, code):
     r = real_client.post("/predict", json=body)
     assert r.status_code == 200, r.text
     assert code in [(w["field"], w["code"]) for w in r.json()["warnings"]]
+
+
+def test_real_client_does_not_start_metrics_server(real_client):
+    assert real_client.app.state.metrics_server is None
