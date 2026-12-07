@@ -215,12 +215,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if app.state.metrics_server is not None:
                 server = app.state.metrics_server
                 thread = app.state.metrics_thread
-                server.shutdown()
-                server.server_close()
-                if thread is not None:
-                    thread.join(timeout=5)
-                app.state.metrics_server = None
-                app.state.metrics_thread = None
+                try:
+                    server.shutdown()
+                    server.server_close()
+                    if thread is not None:
+                        thread.join(timeout=5)
+                except Exception:
+                    logging.getLogger("carvet.prom").exception("metrics server shutdown failed")
+                finally:
+                    app.state.metrics_server = None
+                    app.state.metrics_thread = None
             if flusher is not None:
                 flusher.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

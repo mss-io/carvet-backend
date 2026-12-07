@@ -245,3 +245,47 @@ def test_prom_observe_failure_does_not_break_request_or_stats(client):
     client.app.state.prom.observe = boom
     assert client.get("/health").status_code == 200
     assert client.app.state.metrics.snapshot()["routes"]["health"]["count"] == 1
+
+
+def test_metrics_server_shutdown_failure_still_closes_recorder(fake_models_dir, caplog):
+    class BrokenServer:
+        def shutdown(self):
+            raise RuntimeError("shutdown boom")
+
+        def server_close(self):
+            pass
+
+    closed: list[bool] = []
+    real_server = None
+    real_thread = None
+    started = False
+
+    try:
+        with caplog.at_level(logging.ERROR, logger="carvet.prom"):
+            for _ in range(3):
+                port = _pick_free_port()
+                app = create_app(Settings(models_dir=fake_models_dir, db_url="", metrics_port=port))
+                with TestClient(app) as c:
+                    if c.app.state.metrics_server is None:
+                        continue
+                    started = True
+                    real_server = c.app.state.metrics_server
+                    real_thread = c.app.state.metrics_thread
+                    c.app.state.metrics_server = BrokenServer()
+                    c.app.state.recorder.close = lambda: closed.append(True)
+                assert app.state.metrics_server is None
+                assert app.state.metrics_thread is None
+                break
+    finally:
+        if real_server is not None:
+            real_server.shutdown()
+            real_server.server_close()
+        if real_thread is not None:
+            real_thread.join(timeout=5)
+
+    assert started, "metrics server failed to bind after 3 attempts"
+    assert closed == [True]
+    assert any(
+        r.levelno == logging.ERROR and "metrics server shutdown failed" in r.getMessage()
+        for r in caplog.records
+    )
