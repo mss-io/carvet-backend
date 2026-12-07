@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from prometheus_client import start_http_server
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import Settings
@@ -17,6 +18,7 @@ from app.logging_setup import ACCESS_LOGGER, configure_logging
 from app.errors import error_response, register_error_handlers
 from app.metrics import KNOWN_ROUTES, Metrics, flush_loop, flush_once
 from app.model_store import load_bundle
+from app.prom import PromMetrics
 from app.recording import NullRecorder
 from app.routes.internal import is_admin_host
 from app.routes import health, internal, meta, predict, search
@@ -153,6 +155,10 @@ class MetricsMiddleware:
             app = scope["app"]
             # Count the request in the minute it was answered, not when its background task ended.
             app.state.metrics.observe(route, status, latency_ms, codes, now=answered_at)
+            try:
+                app.state.prom.observe(route, status, latency_ms, codes)
+            except Exception:
+                logging.getLogger("carvet.prom").exception("prometheus observe failed")
             headers = {k: v for k, v in scope["headers"] if k == b"cf-ray"}
             request_id = headers.get(b"cf-ray", b"").decode("latin-1")[:64] or uuid.uuid4().hex
             bundle = getattr(app.state, "bundle", None)
@@ -192,9 +198,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # No flush loop: completed minute buckets would never be drained, so discard them.
             # Totals for /internal/stats are unaffected.
             app.state.metrics.discard_completed = True
+        if settings.metrics_port:
+            try:
+                server, thread = start_http_server(
+                    settings.metrics_port, addr="0.0.0.0", registry=app.state.prom.registry
+                )
+                app.state.metrics_server = server
+                app.state.metrics_thread = thread
+            except Exception:
+                logging.getLogger("carvet.prom").error(
+                    "metrics server failed to start on port %s", settings.metrics_port, exc_info=True
+                )
         try:
             yield
         finally:
+            if app.state.metrics_server is not None:
+                server = app.state.metrics_server
+                thread = app.state.metrics_thread
+                server.shutdown()
+                server.server_close()
+                if thread is not None:
+                    thread.join(timeout=5)
+                app.state.metrics_server = None
+                app.state.metrics_thread = None
             if flusher is not None:
                 flusher.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -215,6 +241,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.recorder = NullRecorder()
     app.state.metrics = Metrics()
+    app.state.prom = PromMetrics(app)
+    app.state.metrics_server = None
+    app.state.metrics_thread = None
     register_error_handlers(app)
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(MetricsMiddleware)  # added last = outermost
