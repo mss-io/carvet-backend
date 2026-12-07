@@ -37,6 +37,32 @@ npx @usebruno/cli@4.4.0 run -r --env local
 
 The access headers are added by a pre-request script in `bruno/collection.bru`, only when both variables are set, so `local` and `homelab` send nothing extra. The `4-pick-and-predict` folder is the frontend's flow in 3 steps: `1. Search` finds a vehicle by name, `2. Vehicles` lists its exact variants, and `3. Predict` predicts the first variant. Each step saves what it picked in Bruno variables for the next one, so run them in order (running the folder does that). To try another vehicle, change the query and the `find(...)` line in step 1. Every other folder holds standalone requests. Folders and requests start with a number, so Bruno lists them in the order they are meant to run.
 
+## Metrics
+
+The backend exposes a Prometheus `/metrics` endpoint on a separate port controlled by `CARVET_METRICS_PORT` (default `9000`; set to `0` to disable). It binds `0.0.0.0` using `prometheus_client`'s built-in HTTP server so Grafana Alloy can scrape the pod IP inside Kubernetes.
+
+When running locally (with `uv run uvicorn app.main:app --reload` or Docker), `http://localhost:9000/metrics` serves Prometheus metrics while `http://localhost:8000/metrics` returns `404`.
+
+| Metric | Type | Labels | Notes |
+|---|---|---|---|
+| `carvet_http_requests_total` | counter | `route`, `status` | `route` is one of `KNOWN_ROUTES` or `"other"`; `status` is the numeric HTTP status code |
+| `carvet_http_request_duration_seconds` | histogram | `route` | buckets: `0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5` (+Inf) |
+| `carvet_errors_total` | counter | `route`, `code` | `model_year:out_of_range*` is normalized to `model_year:out_of_range`; no user input in labels |
+| `carvet_db_up` | gauge | none | `1` when recorder status is `"ok"`, else `0` (including when disabled) |
+| `carvet_db_enabled` | gauge | none | `1` when recorder status is `"ok"` or `"down"`, `0` when `"disabled"` |
+| `carvet_db_write_failures_total` | counter | none | Mirrors `recorder.failures` (`0` when disabled) |
+| `carvet_model_info` | gauge | `app_version`, `model_version` | Always `1` once loaded |
+| `carvet_search_rows` | gauge | none | Number of vehicle rows in the search index |
+
+Default `process_*` (Linux only) and `python_*` collectors are also registered; `*_created` series are disabled process-wide.
+
+- **Per-process & replicas:** Metrics are per process and summed across pods by Prometheus, so the `replicas: 1` limit no longer applies to them. `/internal/stats` and the per-minute MySQL `request_metrics` rows remain per process.
+- **Health probe traffic:** Kubelet probes call `/health` every few seconds, so `route="health"` dominates request counts. Keep counting it, and filter `route!="health"` in dashboards and error-rate alerts, for example:
+  ```promql
+  sum(rate(carvet_http_requests_total{route!="health",status=~"5.."}[5m])) / sum(rate(carvet_http_requests_total{route!="health"}[5m]))
+  ```
+- **Port exposure warning:** Port `9000` binds `0.0.0.0`, so any pod in the cluster can read the metrics (there are no NetworkPolicies). That is accepted because the data is counts and versions only, never user input or secrets (which is also why no label value may carry user input). **Port `9000` must never be in the Kubernetes Service or the Cloudflare tunnel.**
+
 ## Run and deploy
 
 - Mac: [docs/local-mac.md](docs/local-mac.md)
