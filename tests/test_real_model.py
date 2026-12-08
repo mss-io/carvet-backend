@@ -146,3 +146,85 @@ def test_real_warnings(real_client, change, code):
 
 def test_real_client_does_not_start_metrics_server(real_client):
     assert real_client.app.state.metrics_server is None
+
+
+def test_real_model_info_sha256_matches_disk(real_client):
+    from pathlib import Path
+    from app.version import APP_VERSION
+
+    bundle = real_client.app.state.bundle
+    disk_sha256 = sha256_file(Path(MODEL_DIR) / bundle.card.model_file)
+    assert len(disk_sha256) == 64
+    assert all(c in "0123456789abcdef" for c in disk_sha256)
+    reg = real_client.app.state.prom.registry
+    assert (
+        reg.get_sample_value(
+            "carvet_model_info",
+            {
+                "app_version": APP_VERSION,
+                "model_version": bundle.card.version,
+                "sha256": disk_sha256,
+            },
+        )
+        == 1.0
+    )
+
+
+def test_real_model_422_golden_bytes(real_client):
+    from pathlib import Path
+
+    fixtures_dir = Path("tests/fixtures")
+    r_make = real_client.post("/predict", json={**TOYOTA, "make": "toyota"})
+    assert r_make.status_code == 422
+    assert r_make.content == (fixtures_dir / "422_unknown_make.json").read_bytes()
+
+    r_year = real_client.post("/predict", json={**TOYOTA, "model_year": 1950})
+    assert r_year.status_code == 422
+    assert r_year.content == (fixtures_dir / "422_model_year_out_of_range.json").read_bytes()
+
+
+def test_real_model_prediction_and_input_metrics():
+    from pathlib import Path
+
+    fixtures_dir = Path("tests/fixtures")
+    with TestClient(create_app(Settings(db_url="", metrics_port=0))) as c:
+        reg = c.app.state.prom.registry
+
+        r_ok = c.post("/predict", json=TOYOTA)
+        assert r_ok.status_code == 200
+        assert r_ok.json()["fuel_l_100km"] == 5.83
+        for col in ("Make", "Vehicle class", "Transmission", "Fuel type"):
+            assert reg.get_sample_value("carvet_unknown_category_total", {"field": col}) == 0.0
+        for col in ("Model year", "Engine size (L)", "Cylinders"):
+            assert reg.get_sample_value("carvet_input_out_of_range_total", {"field": col}) == 0.0
+        assert (
+            reg.get_sample_value(
+                "carvet_prediction_l_per_100km_count",
+                {"fuel_type": "X", "model_version": "v1"},
+            )
+            == 1.0
+        )
+        assert (
+            reg.get_sample_value(
+                "carvet_prediction_l_per_100km_bucket",
+                {"fuel_type": "X", "model_version": "v1", "le": "5.0"},
+            )
+            == 0.0
+        )
+        assert (
+            reg.get_sample_value(
+                "carvet_prediction_l_per_100km_bucket",
+                {"fuel_type": "X", "model_version": "v1", "le": "6.0"},
+            )
+            == 1.0
+        )
+
+        r_make = c.post("/predict", json={**TOYOTA, "make": "toyota"})
+        assert r_make.status_code == 422
+        assert r_make.content == (fixtures_dir / "422_unknown_make.json").read_bytes()
+        assert reg.get_sample_value("carvet_unknown_category_total", {"field": "Make"}) == 1.0
+
+        r_year = c.post("/predict", json={**TOYOTA, "model_year": 1950})
+        assert r_year.status_code == 422
+        assert r_year.content == (fixtures_dir / "422_model_year_out_of_range.json").read_bytes()
+        assert reg.get_sample_value("carvet_input_out_of_range_total", {"field": "Model year"}) == 1.0

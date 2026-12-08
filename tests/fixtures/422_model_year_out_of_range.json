@@ -1,0 +1,1 @@
+{"detail":[{"loc":["body","model_year"],"msg":"Model year must be between 1995 and 2026.","type":"out_of_range","ctx":{"min":1995.0,"max":2026.0,"value":1950}}]}

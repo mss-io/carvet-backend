@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from app.model_store import sha256_file
 from app.prom import PromMetrics, normalize_error_code
 from app.recording import NullRecorder
 from app.version import APP_VERSION
@@ -141,10 +142,16 @@ def test_db_disabled_and_info_metrics_with_real_null_recorder(client, bundle):
     assert "carvet_db_write_failures_total" in samples
     assert samples["carvet_db_write_failures_total"] == 0.0
 
+    expected_sha256 = sha256_file(bundle.version_dir / bundle.card.model_file)
+    assert len(expected_sha256) == 64
     assert (
         reg.get_sample_value(
             "carvet_model_info",
-            {"app_version": APP_VERSION, "model_version": bundle.card.version},
+            {
+                "app_version": APP_VERSION,
+                "model_version": bundle.card.version,
+                "sha256": expected_sha256,
+            },
         )
         == 1.0
     )
@@ -289,3 +296,87 @@ def test_metrics_server_shutdown_failure_still_closes_recorder(fake_models_dir, 
         r.levelno == logging.ERROR and "metrics server shutdown failed" in r.getMessage()
         for r in caplog.records
     )
+
+
+def test_bad_input_counters_initialized_to_zero_at_startup(client):
+    reg = client.app.state.prom.registry
+    for col in ("Make", "Vehicle class", "Transmission", "Fuel type"):
+        assert reg.get_sample_value("carvet_unknown_category_total", {"field": col}) == 0.0
+    for col in ("Model year", "Engine size (L)", "Cylinders"):
+        assert reg.get_sample_value("carvet_input_out_of_range_total", {"field": col}) == 0.0
+
+
+def test_observe_input_errors_classifies_by_type_dedupes_and_skips_unknown_fields(caplog):
+    from app.validation import FieldError
+
+    app = FastAPI()
+    app.state.recorder = NullRecorder()
+    prom = PromMetrics(app)
+
+    errors = [
+        FieldError("make", "unknown_category", "Unknown make"),
+        FieldError("make", "unknown_category", "Duplicate unknown make"),
+        FieldError("model_year", "out_of_range", "Out of range"),
+        FieldError("model_year", "out_of_range", "Duplicate out of range"),
+        # Other kinds must increment neither counter even when field or message looks similar.
+        FieldError("make", "missing", "Unknown make out of range"),
+        FieldError("model_year", "int_type", "Model year out of range"),
+        FieldError("cylinders", "future_check", "Unknown category"),
+        # Unmapped field must be skipped with warning, never used as a label value.
+        FieldError("mystery_field", "unknown_category", "Unknown mystery"),
+        FieldError("mystery_num", "out_of_range", "Mystery out of range"),
+    ]
+
+    with caplog.at_level(logging.WARNING, logger="carvet.prom"):
+        prom.observe_input_errors(errors)
+
+    reg = prom.registry
+    assert reg.get_sample_value("carvet_unknown_category_total", {"field": "Make"}) == 1.0
+    assert reg.get_sample_value("carvet_input_out_of_range_total", {"field": "Model year"}) == 1.0
+    assert reg.get_sample_value("carvet_input_out_of_range_total", {"field": "Cylinders"}) == 0.0
+    assert reg.get_sample_value("carvet_unknown_category_total", {"field": "mystery_field"}) is None
+    assert reg.get_sample_value("carvet_input_out_of_range_total", {"field": "mystery_num"}) is None
+    assert any(r.levelno == logging.WARNING and "mystery_field" in r.getMessage() for r in caplog.records)
+    assert any(r.levelno == logging.WARNING and "mystery_num" in r.getMessage() for r in caplog.records)
+
+
+def test_predict_duplicate_errors_on_same_field_increment_once(client, valid, monkeypatch):
+    from app.routes import predict as predict_mod
+    from app.validation import FieldError
+
+    def two_make_errors(req, allowed):
+        return [
+            FieldError("make", "unknown_category", "First unknown make"),
+            FieldError("make", "unknown_category", "Second unknown make"),
+        ]
+
+    monkeypatch.setattr(predict_mod, "check_inputs", two_make_errors)
+    r = client.post("/predict", json=valid)
+    assert r.status_code == 422
+    reg = client.app.state.prom.registry
+    assert reg.get_sample_value("carvet_unknown_category_total", {"field": "Make"}) == 1.0
+
+
+def test_predict_metrics_failure_logs_warning_without_inputs_and_continues(client, valid, caplog):
+    def boom_pred(*args, **kwargs):
+        raise RuntimeError("hist boom")
+
+    def boom_err(*args, **kwargs):
+        raise RuntimeError("err boom")
+
+    client.app.state.prom.observe_prediction = boom_pred
+    with caplog.at_level(logging.WARNING, logger="carvet.prom"):
+        r_ok = client.post("/predict", json=valid)
+    assert r_ok.status_code == 200
+    pred_warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "hist boom" in r.getMessage()]
+    assert pred_warnings
+    assert all("RuntimeError" in r.getMessage() and valid["make"] not in r.getMessage() for r in pred_warnings)
+
+    caplog.clear()
+    client.app.state.prom.observe_input_errors = boom_err
+    with caplog.at_level(logging.WARNING, logger="carvet.prom"):
+        r_bad = client.post("/predict", json={**valid, "make": "NoSuchMake"})
+    assert r_bad.status_code == 422
+    err_warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "err boom" in r.getMessage()]
+    assert err_warnings
+    assert all("RuntimeError" in r.getMessage() and "NoSuchMake" not in r.getMessage() for r in err_warnings)
