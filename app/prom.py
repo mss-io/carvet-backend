@@ -17,6 +17,8 @@ from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
 from prometheus_client.metrics_core import Metric
 from prometheus_client.registry import Collector
 
+from app.model_store import CATEGORY_FIELDS, FIELD_TO_COLUMN, NUMERIC_FIELDS
+from app.validation import FieldError
 from app.version import APP_VERSION
 
 # Process-wide: nothing uses the *_created timestamp series.
@@ -25,6 +27,7 @@ disable_created_metrics()
 logger = logging.getLogger("carvet.prom")
 
 HISTOGRAM_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0)
+PREDICTION_BUCKETS = (4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 20, 25, 30)
 _MODEL_YEAR_OUT_OF_RANGE_PREFIX = "model_year:out_of_range"
 
 
@@ -117,6 +120,29 @@ class PromMetrics:
             ["route", "code"],
             registry=self.registry,
         )
+        self._predictions = Histogram(
+            "carvet_prediction_l_per_100km",
+            "Predicted combined fuel consumption in L/100 km by fuel type and model version.",
+            ["fuel_type", "model_version"],
+            buckets=PREDICTION_BUCKETS,
+            registry=self.registry,
+        )
+        self._unknown_category = Counter(
+            "carvet_unknown_category",
+            "Total /predict inputs with a category not in the fitted OneHotEncoder, by dataset column.",
+            ["field"],
+            registry=self.registry,
+        )
+        self._input_out_of_range = Counter(
+            "carvet_input_out_of_range",
+            "Total /predict numeric inputs outside the training range, by dataset column.",
+            ["field"],
+            registry=self.registry,
+        )
+        for field in CATEGORY_FIELDS:
+            self._unknown_category.labels(field=FIELD_TO_COLUMN[field])
+        for field in NUMERIC_FIELDS:
+            self._input_out_of_range.labels(field=FIELD_TO_COLUMN[field])
         self.registry.register(_StateCollector(app))
 
     def observe(self, route: str, status: int, latency_ms: float, codes: Sequence[str]) -> None:
@@ -124,3 +150,25 @@ class PromMetrics:
         self._duration.labels(route=route).observe(latency_ms / 1000.0)
         for code in codes:
             self._errors.labels(route=route, code=normalize_error_code(code)).inc()
+
+    def observe_prediction(self, fuel_type: str, model_version: str, fuel_l_per_100km: float) -> None:
+        self._predictions.labels(fuel_type=fuel_type, model_version=model_version).observe(fuel_l_per_100km)
+
+    def observe_input_errors(self, errors: Sequence[FieldError]) -> None:
+        seen: set[tuple[str, str]] = set()
+        for err in errors:
+            if err.type == "unknown_category":
+                counter = self._unknown_category
+            elif err.type == "out_of_range":
+                counter = self._input_out_of_range
+            else:
+                continue
+            key = (err.type, err.field)
+            if key in seen:
+                continue
+            seen.add(key)
+            column = FIELD_TO_COLUMN.get(err.field)
+            if column is None:
+                logger.warning("skipping input error metric for unmapped field %r", err.field)
+                continue
+            counter.labels(field=column).inc()
