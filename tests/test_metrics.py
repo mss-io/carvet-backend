@@ -112,13 +112,13 @@ def test_log_line(client, valid, capsys):
     client.post("/predict", json=valid, headers={"cf-ray": "abc", "user-agent": "secret-ua"})
     out = capsys.readouterr().out.strip().splitlines()
     line = json.loads(out[-1])
-    assert set(line) == {"ts", "request_id", "route", "status", "latency_ms", "model_version"}
-    assert (line["request_id"], line["route"], line["status"]) == ("abc", "predict", 200)
+    assert set(line) == {"ts", "level", "request_id", "route", "status", "latency_ms", "model_version"}
+    assert (line["level"], line["request_id"], line["route"], line["status"]) == ("info", "abc", "predict", 200)
     assert valid["make"] not in out[-1] and "secret-ua" not in out[-1]
 
 
 def test_log_request_id_fallback(client, capsys):
-    client.get("/health")
+    client.get("/meta")
     line = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert len(line["request_id"]) == 32
 
@@ -128,8 +128,107 @@ def test_logging_not_duplicated(fake_models_dir, capsys):
     for _ in range(3):
         create_app(s)
     with TestClient(create_app(s)) as c:
-        c.get("/health")
+        c.get("/meta")
     assert len(capsys.readouterr().out.strip().splitlines()) == 1
+
+
+def test_health_silent_at_default_info_and_logged_at_debug(fake_models_dir, capsys):
+    with TestClient(create_app(Settings(models_dir=fake_models_dir, db_url=""))) as c:
+        assert c.get("/health").status_code == 200
+    assert capsys.readouterr().out.strip() == ""
+
+    with TestClient(create_app(Settings(models_dir=fake_models_dir, db_url="", log_level="DEBUG"))) as c:
+        assert c.get("/health").status_code == 200
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 1
+    line = json.loads(lines[0])
+    assert (line["level"], line["route"], line["status"]) == ("debug", "health", 200)
+
+
+def test_log_level_warning_on_422_predict(client, valid, capsys):
+    r = client.post("/predict", json={**valid, "make": "toyota"})
+    assert r.status_code == 422
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 1
+    line = json.loads(lines[0])
+    assert (line["level"], line["route"], line["status"]) == ("warning", "predict", 422)
+
+
+def test_log_level_error_on_5xx_via_test_route(fake_models_dir, capsys):
+    app = create_app(Settings(models_dir=fake_models_dir, db_url=""))
+
+    @app.get("/test-5xx")
+    def test_5xx():
+        raise RuntimeError("forced 5xx")
+
+    with TestClient(app, raise_server_exceptions=False) as c:
+        r = c.get("/test-5xx")
+    assert r.status_code == 500
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 1
+    line = json.loads(lines[0])
+    assert (line["level"], line["status"]) == ("error", 500)
+
+
+def test_production_app_has_no_5xx_test_route(fake_models_dir):
+    app = create_app(Settings(models_dir=fake_models_dir, db_url=""))
+    paths = {getattr(r, "path", None) for r in app.routes}
+    assert "/test-5xx" not in paths
+    assert "/boom" not in paths
+
+
+def test_health_5xx_logs_error_not_suppressed(client, capsys):
+    scope = {
+        "type": "http",
+        "path": "/health",
+        "headers": [],
+        "app": client.app,
+        "state": {"error_codes": ["internal_error"]},
+    }
+    app_main.MetricsMiddleware._record(scope, 500, 1.2)
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 1
+    line = json.loads(lines[0])
+    assert (line["level"], line["route"], line["status"]) == ("error", "health", 500)
+
+
+def test_uvicorn_access_disabled_and_error_enabled_and_dockerfile_flag(fake_models_dir, caplog):
+    import logging
+    from pathlib import Path
+
+    create_app(Settings(models_dir=fake_models_dir, db_url=""))
+    uv_access = logging.getLogger("uvicorn.access")
+    assert uv_access.disabled is True
+    assert uv_access.propagate is False
+    with caplog.at_level(logging.INFO, logger="uvicorn.access"):
+        uv_access.info('10.244.0.1:12345 - "GET /health HTTP/1.1" 200 OK')
+    assert not caplog.records
+
+    uv_error = logging.getLogger("uvicorn.error")
+    assert uv_error.disabled is False
+    assert uv_error.getEffectiveLevel() <= logging.INFO
+
+    dockerfile = Path("Dockerfile").read_text()
+    assert "--no-access-log" in dockerfile
+
+
+def test_prom_observe_failure_logs_warning_and_still_emits_access_log(client, capsys, caplog):
+    import logging
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("prom observe boom")
+
+    client.app.state.prom.observe = boom
+    with caplog.at_level(logging.WARNING, logger="carvet.prom"):
+        r = client.get("/meta")
+    assert r.status_code == 200
+    warnings = [rec for rec in caplog.records if rec.levelno == logging.WARNING and "prom observe boom" in rec.getMessage()]
+    assert warnings
+    assert any("RuntimeError" in rec.getMessage() for rec in warnings)
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 1
+    line = json.loads(lines[0])
+    assert (line["level"], line["route"], line["status"]) == ("info", "meta", 200)
 
 
 class FakeRecorder(NullRecorder):

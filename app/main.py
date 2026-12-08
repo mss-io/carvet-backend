@@ -157,20 +157,31 @@ class MetricsMiddleware:
             app.state.metrics.observe(route, status, latency_ms, codes, now=answered_at)
             try:
                 app.state.prom.observe(route, status, latency_ms, codes)
-            except Exception:
-                logging.getLogger("carvet.prom").exception("prometheus observe failed")
+            except Exception as exc:
+                logging.getLogger("carvet.prom").warning(
+                    "prometheus observe failed: %s: %s", type(exc).__name__, exc
+                )
             headers = {k: v for k, v in scope["headers"] if k == b"cf-ray"}
             request_id = headers.get(b"cf-ray", b"").decode("latin-1")[:64] or uuid.uuid4().hex
             bundle = getattr(app.state, "bundle", None)
+            if status >= 500:
+                log_level = "error"
+            elif status >= 400:
+                log_level = "warning"
+            elif route == "health":
+                log_level = "debug"
+            else:
+                log_level = "info"
             line = {
                 "ts": datetime.now(UTC).isoformat(),
+                "level": log_level,
                 "request_id": request_id,
                 "route": route,
                 "status": status,
                 "latency_ms": round(latency_ms, 2),
                 "model_version": bundle.card.version if bundle else None,
             }
-            logging.getLogger(ACCESS_LOGGER).info(json.dumps(line))
+            getattr(logging.getLogger(ACCESS_LOGGER), log_level)(json.dumps(line))
         except Exception:
             logging.getLogger("carvet.metrics").exception("metrics middleware failed")
 
