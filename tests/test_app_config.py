@@ -45,3 +45,12 @@ def test_metrics_port_rejects_out_of_range(bad):
     import pydantic
     with pytest.raises(pydantic.ValidationError, match="metrics_port"):
         Settings(metrics_port=bad)
+
+
+def test_app_version_matches_pyproject():
+    from pathlib import Path
+    import tomllib
+
+    with Path("pyproject.toml").open("rb") as f:
+        expected = str(tomllib.load(f)["project"]["version"])
+    assert APP_VERSION == expected
