@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from app.model_store import (
     FIELD_TO_COLUMN,
+    ModelBundle,
     ModelCard,
     ModelIntegrityError,
     load_bundle,
@@ -170,3 +171,9 @@ def test_card_must_have_category_counts_for_every_category(fake_models_dir):
     _rewrite_card(fake_models_dir, lambda c: c["category_counts"].pop("Transmission"))
     with pytest.raises(ModelIntegrityError, match="category_counts"):
         load_bundle(fake_models_dir, "v1")
+
+
+def test_model_bundle_requires_model_sha256(fake_models_dir):
+    b = load_bundle(fake_models_dir, "v1")
+    with pytest.raises(TypeError, match="model_sha256"):
+        ModelBundle(card=b.card, pipeline=b.pipeline, allowed=b.allowed, version_dir=b.version_dir)

@@ -146,3 +146,25 @@ def test_real_warnings(real_client, change, code):
 
 def test_real_client_does_not_start_metrics_server(real_client):
     assert real_client.app.state.metrics_server is None
+
+
+def test_real_model_info_sha256_matches_disk(real_client):
+    from pathlib import Path
+    from app.version import APP_VERSION
+
+    bundle = real_client.app.state.bundle
+    disk_sha256 = sha256_file(Path(MODEL_DIR) / bundle.card.model_file)
+    assert len(disk_sha256) == 64
+    assert all(c in "0123456789abcdef" for c in disk_sha256)
+    reg = real_client.app.state.prom.registry
+    assert (
+        reg.get_sample_value(
+            "carvet_model_info",
+            {
+                "app_version": APP_VERSION,
+                "model_version": bundle.card.version,
+                "sha256": disk_sha256,
+            },
+        )
+        == 1.0
+    )

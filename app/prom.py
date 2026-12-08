@@ -70,9 +70,9 @@ class _StateCollector(Collector):
                 info = GaugeMetricFamily(
                     "carvet_model_info",
                     "Static build and model version information (always 1).",
-                    labels=["app_version", "model_version"],
+                    labels=["app_version", "model_version", "sha256"],
                 )
-                info.add_metric([APP_VERSION, bundle.card.version], 1.0)
+                info.add_metric([APP_VERSION, bundle.card.version, bundle.model_sha256], 1.0)
                 yield info
         except Exception:
             logger.exception("failed to collect model info metric")

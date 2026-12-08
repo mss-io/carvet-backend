@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from app.model_store import sha256_file
 from app.prom import PromMetrics, normalize_error_code
 from app.recording import NullRecorder
 from app.version import APP_VERSION
@@ -141,10 +142,16 @@ def test_db_disabled_and_info_metrics_with_real_null_recorder(client, bundle):
     assert "carvet_db_write_failures_total" in samples
     assert samples["carvet_db_write_failures_total"] == 0.0
 
+    expected_sha256 = sha256_file(bundle.version_dir / bundle.card.model_file)
+    assert len(expected_sha256) == 64
     assert (
         reg.get_sample_value(
             "carvet_model_info",
-            {"app_version": APP_VERSION, "model_version": bundle.card.version},
+            {
+                "app_version": APP_VERSION,
+                "model_version": bundle.card.version,
+                "sha256": expected_sha256,
+            },
         )
         == 1.0
     )

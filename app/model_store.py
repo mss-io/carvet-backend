@@ -128,6 +128,7 @@ class ModelBundle:
     pipeline: Pipeline
     allowed: AllowedValues
     version_dir: Path
+    model_sha256: str
 
     def predict_fuel(self, inputs: Mapping[str, object]) -> float:
         row = {FIELD_TO_COLUMN[field]: value for field, value in inputs.items()}
@@ -242,7 +243,13 @@ def load_bundle(models_dir: Path, version: str) -> ModelBundle:
     missing_counts = [FIELD_TO_COLUMN[f] for f in CATEGORY_FIELDS if FIELD_TO_COLUMN[f] not in card.category_counts]
     if missing_counts:
         raise ModelIntegrityError(f"card category_counts has no counts for {missing_counts}")
-    bundle = ModelBundle(card=card, pipeline=pipeline, allowed=allowed, version_dir=version_dir)
+    bundle = ModelBundle(
+        card=card,
+        pipeline=pipeline,
+        allowed=allowed,
+        version_dir=version_dir,
+        model_sha256=model_sha256,
+    )
 
     ref = card.reference  # 6
     fuel = bundle.predict_fuel(ref.input.model_dump())
